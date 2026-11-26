@@ -1,0 +1,33 @@
+/* binary search tree built from tables; nodes are {value, left, right} */
+insert(node, v: int)
+    if node == nil
+        return {value = v}
+    if v < int(node.value)
+        node.left = insert(node.left, v)
+    else
+        node.right = insert(node.right, v)
+    return node
+
+inorder(node): string
+    if node == nil
+        return ""
+    return inorder(node.left) + string(node.value) + " " + inorder(node.right)
+
+height(node): int
+    if node == nil
+        return 0
+    l: int = height(node.left)
+    r: int = height(node.right)
+    if l > r
+        return l + 1
+    return r + 1
+
+build(xs, i: int, root)
+    if i >= len(xs)
+        return root
+    return build(xs, i + 1, insert(root, int(xs[i])))
+
+main(): nil
+    root = build({50, 30, 70, 20, 40, 60, 80, 10}, 0, {value = 50})
+    print(inorder(root))
+    print(height(root))

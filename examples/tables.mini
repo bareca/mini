@@ -1,0 +1,39 @@
+/* tables: lists, dictionaries, nesting, deletion, keys */
+sum_list(t, i: int): int
+    if i >= len(t)
+        return 0
+    return int(t[i]) + sum_list(t, i + 1)
+
+push(t, v: string)
+    t[len(t)] = v
+    return t
+
+main(): nil
+    xs = {10, 20, 30}
+    print(xs, len(xs))
+    xs[len(xs)] = 40
+    print(xs, sum_list(xs, 0))
+
+    person = {name = "Ana", age = 30, tags = {"a", "b"}}
+    print(person.name, person["age"], person.tags[1])
+    person.age = person.age + 1
+    person.city = "Coimbra"
+    print(person)
+    print(len(person), keys(person))
+
+    person.city = nil
+    print(len(person), person.city == nil)
+
+    grid = {{1, 2}, {3, 4}}
+    print(grid[1][0], grid)
+    mixed = {1, 2, [10] = "ten", [true] = "yes", [2.0] = "two-float"}
+    print(mixed)
+    print(mixed[2], mixed[10], mixed[true], mixed[99])
+
+    e = {}
+    print(e, len(e))
+    ys = push(push({}, "x"), "y")
+    print(ys)
+
+    t2 = {1, 2, 3}
+    print(t2 == t2, t2 == {1, 2, 3}, xs[0] == 10, xs[0] == 10.0)

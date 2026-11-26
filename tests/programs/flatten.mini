@@ -1,0 +1,13 @@
+/* the Python one-liner  flatten = lambda l: sum(map(flatten, l), []) if isinstance(l, list) else [l] */
+flat(l, i: int, out)
+    if i >= len(l)
+        return out
+    if type(l[i]) == "table"
+        flat(l[i], 0, out)
+    else
+        out[len(out)] = l[i]
+    return flat(l, i + 1, out)
+
+main(): nil
+    nested = {1, {2, {3, {4, 5}}}, 6, {"a", {"b", {"c", {"d", "e", {"f", {"g", {"h", {"i", "j"}}}, "j"}}}}, "k"}}
+    print(flat(nested, 0, {}))

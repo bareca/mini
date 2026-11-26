@@ -1,0 +1,37 @@
+counter: int = 0
+counter: int = 1
+
+f(n: int, n: int): int
+    return n
+
+g(a: int): int
+    if a > 0
+        return 1
+
+h(): nil
+    return 5
+
+k(x)
+    return x
+
+main(): nil
+    a: int = "text"
+    b: int = 1 + "x"
+    c: string = 1 + 2
+    d: bool = 1 and true
+    e: int = undefined_name + 1
+    q = 5
+    if 3
+        print(1)
+    elif "s"
+        print(2)
+    f(1, 2, 3)
+    z: float = f("a")
+    t = {1, 2}
+    u: int = t[0] + t[1]
+    v: string = "abc"
+    v[0] = "x"
+    print(not 5, -"s", counter.x)
+    int = 3
+    w: widget = 1
+    return 1

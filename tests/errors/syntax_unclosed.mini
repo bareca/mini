@@ -1,0 +1,6 @@
+f(n: int): int
+    return n
+
+main(): nil
+    x: int = f(1
+    print(x)

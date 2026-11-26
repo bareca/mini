@@ -1,0 +1,43 @@
+/* semantic.h - symbol tables and type checking */
+#ifndef MINI_SEMANTIC_H
+#define MINI_SEMANTIC_H
+
+#include <stdio.h>
+#include "ast.h"
+
+typedef enum { SYM_VAR, SYM_PARAM, SYM_FUNC, SYM_BUILTIN } SymKind;
+
+typedef enum {
+    BI_NONE, BI_PRINT, BI_INPUT, BI_LEN, BI_KEYS, BI_INT, BI_FLOAT, BI_STRING, BI_TYPE
+} Builtin;
+
+typedef struct Symbol {
+    char *name;
+    SymKind kind;
+    Type type;                 /* variable type, or return type for functions */
+    int nparams;
+    Type *ptypes;              /* parameter types (functions)                 */
+    int is_global;
+    int id;                    /* unique per function: used for slot names    */
+    int item_index;            /* position among top-level items (globals)    */
+    Builtin builtin;
+    Node *decl;
+    struct Symbol *next;       /* next symbol in the same scope               */
+    struct Symbol *lnext;      /* next in the global list / owner's locals    */
+    struct Symbol *locals;     /* functions: params + locals, declaration order */
+    struct Symbol *locals_tail;
+    int nlocals;
+    char *slot;                /* codegen: name of the alloca                 */
+} Symbol;
+
+/* Runs the whole semantic phase.  Diagnostics are printed (sorted by
+ * position) to stderr.  Returns the number of semantic errors. */
+int  semantic_analyze(Node *program);
+
+/* Global symbols (functions and global variables) in declaration order. */
+Symbol *semantic_globals(void);
+
+void semantic_print_tables(FILE *out);
+void semantic_cleanup(void);
+
+#endif

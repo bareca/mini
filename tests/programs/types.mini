@@ -1,0 +1,11 @@
+#!/usr/bin/env mini
+/* type() reports the dynamic type of any value */
+describe(t): string
+    return type(t)
+
+main(): nil
+    xs = {1, 2.5, "s", true, {}}
+    n: table = nil
+    print(type(1), type(2.5), type("s"), type(true), type(nil))
+    print(type(xs), type(xs[0]), type(xs[1]), type(xs[2]), type(xs[3]), type(xs[4]), type(xs[9]))
+    print(describe(xs), describe(n), type(n), type(len(xs)), type(type(1)))

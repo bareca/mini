@@ -1,0 +1,22 @@
+Line 2, column 1: Symbol 'counter' already defined
+Line 4, column 11: Symbol 'n' already defined
+Line 7, column 1: Function 'g' can reach its end without returning a value (expected int)
+Line 12, column 12: Incompatible type int in 'return' statement (function returns nil)
+Line 18, column 14: Incompatible type string in declaration of 'a' (expected int)
+Line 19, column 16: Operator '+' cannot be applied to types int, string
+Line 20, column 19: Incompatible type int in declaration of 'c' (expected string)
+Line 21, column 17: Operator 'and' cannot be applied to types int, bool
+Line 22, column 14: Cannot find symbol 'undefined_name'
+Line 23, column 5: Cannot find symbol 'q' (to declare it write: q: <type> = ...)
+Line 24, column 8: Incompatible type int in 'if' condition (expected bool)
+Line 26, column 10: Incompatible type string in 'elif' condition (expected bool)
+Line 28, column 5: Function 'f' expects 2 arguments, got 3
+Line 29, column 16: Function 'f' expects 2 arguments, got 1
+Line 31, column 19: Operator '+' cannot be applied to types any, any (cast an operand, e.g. int(x))
+Line 33, column 6: Cannot assign to a string index (strings are immutable)
+Line 34, column 11: Operator 'not' cannot be applied to type int
+Line 34, column 18: Operator '-' cannot be applied to type string
+Line 34, column 32: Operator '.' cannot be applied to type int
+Line 35, column 5: Cannot assign to function 'int'
+Line 36, column 8: Unknown type 'widget'
+Line 37, column 12: Incompatible type int in 'return' statement (function returns nil)

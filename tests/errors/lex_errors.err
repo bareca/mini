@@ -1,0 +1,4 @@
+Line 2, column 16: illegal character (@)
+Line 3, column 17: unterminated string literal
+Line 4, column 22: invalid escape sequence (\q)
+Line 5, column 5: unterminated comment

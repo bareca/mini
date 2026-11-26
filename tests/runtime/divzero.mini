@@ -1,0 +1,5 @@
+main(): nil
+    x: int = 10
+    y: int = x - 10
+    print("before")
+    print(x / y)

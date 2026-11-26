@@ -1,0 +1,12 @@
+{10, 20, 30} 3
+{10, 20, 30, 40} 100
+Ana 30 b
+{name = "Ana", age = 31, tags = {"a", "b"}, city = "Coimbra"}
+4 {"name", "age", "tags", "city"}
+3 true
+3 {{1, 2}, {3, 4}}
+{1, 2, [10] = "ten", [true] = "yes", "two-float"}
+two-float ten yes nil
+{} 0
+{"x", "y"}
+true false true true

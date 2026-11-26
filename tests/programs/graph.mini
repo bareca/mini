@@ -1,0 +1,17 @@
+/* depth-first search over a graph stored in a table of tables */
+dfs(g, seen, node: string): string
+    if seen[node] != nil
+        return ""
+    seen[node] = true
+    return node + " " + dfs_list(g, seen, g[node], 0)
+
+dfs_list(g, seen, nbrs, i: int): string
+    if i >= len(nbrs)
+        return ""
+    return dfs(g, seen, string(nbrs[i])) + dfs_list(g, seen, nbrs, i + 1)
+
+main(): nil
+    g = {a = {"b", "c"}, b = {"d"}, c = {"d"}, d = {}}
+    print(dfs(g, {}, "a"))
+    list = {value = 1, next = {value = 2, next = {value = 3}}}
+    print(list.next.next.value, list.next.next.next == nil)

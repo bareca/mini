@@ -1,0 +1,29 @@
+greeting: string = "Hello"
+
+repeat(s: string, n: int): string
+    if n <= 0
+        return ""
+    return s + repeat(s, n - 1)
+
+reverse(s: string): string
+    if len(s) <= 1
+        return s
+    return reverse(rest(s)) + s[0]
+
+rest(s: string): string
+    return tail(s, 1)
+
+tail(s: string, from: int): string
+    if from >= len(s)
+        return ""
+    return s[from] + tail(s, from + 1)
+
+main(): nil
+    name: string = "world"
+    print(greeting + ", " + name + "!")
+    print(repeat("ab", 3))
+    print(reverse("stressed"))
+    print(len("héllo"), "a" < "b", "abc" == "abc", "abc" != "abd")
+    print("tab\there", "quote\"d", "back\\slash")
+    print(string(42) + string(3.5) + string(true) + string(nil))
+    print(int("  123 ") + 1, float("2.5") * 2.0)

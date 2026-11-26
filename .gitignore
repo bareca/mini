@@ -1,0 +1,6 @@
+# build products
+/build/
+/minic
+*.o
+*.ll
+*.s

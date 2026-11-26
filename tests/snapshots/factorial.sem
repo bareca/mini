@@ -1,0 +1,74 @@
+===== Global Symbol Table =====
+fact	(int)	int
+fib	(int)	int
+main	()	nil
+
+===== Function fact (int) Symbol Table =====
+return		int
+n		int	param
+
+===== Function fib (int) Symbol Table =====
+return		int
+n		int	param
+
+===== Function main () Symbol Table =====
+return		nil
+
+Program
+..FuncDecl(fact)
+....Param(n)
+......Type(int)
+....Type(int)
+....Block
+......If
+........Le - bool
+..........Ident(n) - int
+..........IntLit(1) - int
+........Block
+..........Return
+............IntLit(1) - int
+......Return
+........Mul - int
+..........Ident(n) - int
+..........Call(fact) - int
+............Sub - int
+..............Ident(n) - int
+..............IntLit(1) - int
+..FuncDecl(fib)
+....Param(n)
+......Type(int)
+....Type(int)
+....Block
+......If
+........Lt - bool
+..........Ident(n) - int
+..........IntLit(2) - int
+........Block
+..........Return
+............Ident(n) - int
+......Return
+........Add - int
+..........Call(fib) - int
+............Sub - int
+..............Ident(n) - int
+..............IntLit(1) - int
+..........Call(fib) - int
+............Sub - int
+..............Ident(n) - int
+..............IntLit(2) - int
+..FuncDecl(main)
+....Type(nil)
+....Block
+......ExprStmt
+........Call(print) - nil
+..........Call(fact) - int
+............IntLit(10) - int
+......ExprStmt
+........Call(print) - nil
+..........Call(fib) - int
+............IntLit(20) - int
+......ExprStmt
+........Call(print) - nil
+..........StrLit("fact(20) =") - string
+..........Call(fact) - int
+............IntLit(20) - int

@@ -1,0 +1,9 @@
+/* allocates ~2 million short-lived tables and strings; needs the collector */
+churn(n: int, acc: int): int
+    if n == 0
+        return acc
+    t = {n, n + 1, name = "item" + string(n)}
+    return churn(n - 1, acc + len(t) + len(string(t.name)))
+
+main(): nil
+    print(churn(2000000, 0))

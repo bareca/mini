@@ -1,0 +1,13 @@
+total: int = 0
+cfg = {debug = false, depth = 3}
+
+first(xs): int
+    if len(xs) == 0 or xs[0] == nil
+        return -1
+    return xs[0]
+
+main(): nil
+    p = {name = "x", [1] = 2}
+    p.name = "y" + "z"
+    total = first({7}) * 2 + 1
+    print(p, total, cfg.depth > 2)

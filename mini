@@ -1,0 +1,92 @@
+#!/bin/sh
+# mini - driver: compile a .mini program to a native executable.
+#
+#   mini prog.mini [args...]                       build + run (like python3 prog.py)
+#   mini run   prog.mini [args...]                 same, explicit
+#   mini build prog.mini [-o out] [-O0|-O1|-O2|-O3]   build an executable
+#   mini ll    prog.mini                           print the LLVM IR
+#
+# Uses clang when available, otherwise llc + cc.  Picks the LLVM pointer
+# syntax (typed vs opaque) from the installed LLVM version.
+set -e
+
+# Resolve symlinks so the command works when installed (e.g. ~/.local/bin/mini).
+SELF=$(readlink -f "$0" 2>/dev/null) || SELF=$0
+ROOT=$(cd "$(dirname "$SELF")" && pwd)
+MINIC="$ROOT/minic"
+RT="$ROOT/build/rt.o"
+GC_LIBS=""
+[ -f "$ROOT/build/config.sh" ] && . "$ROOT/build/config.sh"
+
+if [ ! -x "$MINIC" ] || [ ! -f "$RT" ]; then
+    echo "mini: compiler not built yet - run 'make' in the source folder first" >&2
+    exit 2
+fi
+
+usage() { sed -n '2,10p' "$SELF" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+if [ $# -ge 1 ] && [ "${1%.mini}" != "$1" ] && [ -f "$1" ]; then
+    CMD=run; SRC=$1; shift                 # mini prog.mini [args]
+elif [ $# -ge 2 ]; then
+    CMD=$1; SRC=$2; shift 2
+else
+    usage
+fi
+OPT=-O2; OUT=""
+
+if command -v clang >/dev/null 2>&1; then
+    BACKEND=clang
+    VER=$(clang --version | sed -n 's/.*version \([0-9][0-9]*\).*/\1/p' | head -1)
+elif command -v llc >/dev/null 2>&1; then
+    BACKEND=llc
+    VER=$(llc --version | sed -n 's/.*LLVM version \([0-9][0-9]*\).*/\1/p' | head -1)
+else
+    echo "mini: neither clang nor llc found (install clang or llvm)" >&2
+    exit 2
+fi
+PTR=--typed-ptr
+[ "${VER:-0}" -ge 17 ] && PTR=--opaque-ptr
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+case $CMD in
+ll)
+    exec "$MINIC" $PTR < "$SRC"
+    ;;
+build|run)
+    if [ "$CMD" = build ]; then
+        while [ $# -gt 0 ]; do
+            case $1 in
+                -o) OUT=$2; shift 2 ;;
+                -O0|-O1|-O2|-O3) OPT=$1; shift ;;
+                *) usage ;;
+            esac
+        done
+        [ -n "$OUT" ] || OUT=$(basename "$SRC" .mini)
+    else
+        OUT="$TMP/prog"
+    fi
+
+    "$MINIC" $PTR < "$SRC" > "$TMP/prog.ll"
+    if [ "$BACKEND" = clang ]; then
+        clang $OPT -Wno-override-module "$TMP/prog.ll" "$RT" $GC_LIBS -lm -o "$OUT"
+    else
+        # llc alone does no IR optimisation (no mem2reg, no tail-call
+        # elimination), so run opt first when it is available.
+        IR="$TMP/prog.ll"
+        if [ "$OPT" != -O0 ] && command -v opt >/dev/null 2>&1; then
+            opt $OPT "$IR" -S -o "$TMP/prog.opt.ll" && IR="$TMP/prog.opt.ll"
+        fi
+        llc $OPT -relocation-model=pic "$IR" -o "$TMP/prog.s"
+        cc "$TMP/prog.s" "$RT" $GC_LIBS -lm -o "$OUT"
+    fi
+
+    if [ "$CMD" = run ]; then
+        "$OUT" "$@"
+    fi
+    ;;
+*)
+    usage
+    ;;
+esac

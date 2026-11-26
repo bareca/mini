@@ -1,0 +1,68 @@
+gcd(a: int, b: int): int
+    if b == 0
+        return a
+    return gcd(b, a % b)
+
+power(base: int, e: int): int
+    if e == 0
+        return 1
+    return base * power(base, e - 1)
+
+collatz(n: int, steps: int): int
+    if n == 1
+        return steps
+    if n % 2 == 0
+        return collatz(n / 2, steps + 1)
+    return collatz(3 * n + 1, steps + 1)
+
+has_divisor(n: int, d: int): bool
+    if d * d > n
+        return false
+    if n % d == 0
+        return true
+    return has_divisor(n, d + 1)
+
+is_prime(n: int): bool
+    if n < 2
+        return false
+    return not has_divisor(n, 2)
+
+primes_upto(n: int, i: int, out)
+    if i > n
+        return out
+    if is_prime(i)
+        out[len(out)] = i
+    return primes_upto(n, i + 1, out)
+
+filter_lt(xs, pivot: int, i: int, out)
+    if i >= len(xs)
+        return out
+    if int(xs[i]) < pivot
+        out[len(out)] = xs[i]
+    return filter_lt(xs, pivot, i + 1, out)
+
+filter_ge(xs, pivot: int, i: int, out)
+    if i >= len(xs)
+        return out
+    if int(xs[i]) >= pivot
+        out[len(out)] = xs[i]
+    return filter_ge(xs, pivot, i + 1, out)
+
+concat(a, b, i: int)
+    if i >= len(b)
+        return a
+    a[len(a)] = b[i]
+    return concat(a, b, i + 1)
+
+qsort(xs)
+    if len(xs) <= 1
+        return xs
+    pivot: int = int(xs[0])
+    result = qsort(filter_lt(xs, pivot, 1, {}))
+    result[len(result)] = pivot
+    return concat(result, qsort(filter_ge(xs, pivot, 1, {})), 0)
+
+main(): nil
+    print(gcd(48, 18), power(2, 40), collatz(27, 0))
+    print(primes_upto(50, 0, {}))
+    print(qsort({5, 3, 8, 1, 9, 2, 7, 3}))

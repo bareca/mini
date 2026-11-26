@@ -1,0 +1,5 @@
+main(): nil
+    x: int = 5 @ 3
+    s: string = "abc
+    t: string = "bad \q escape"
+    /* never closed

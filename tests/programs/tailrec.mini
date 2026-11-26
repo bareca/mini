@@ -1,0 +1,15 @@
+/* no loops: tail recursion with an accumulator (optimised into a jump at -O2) */
+sum(n: int, acc: int): int
+    if n == 0
+        return acc
+    return sum(n - 1, acc + n)
+
+/* non-tail recursion, 1 million frames deep */
+depth(n: int): int
+    if n == 0
+        return 0
+    return 1 + depth(n - 1)
+
+main(): nil
+    print(sum(100000000, 0))
+    print(depth(1000000))

@@ -1,0 +1,85 @@
+===== Global Symbol Table =====
+total		int
+cfg		table
+first	(table)	int
+main	()	nil
+
+===== Function first (table) Symbol Table =====
+return		int
+xs		table	param
+
+===== Function main () Symbol Table =====
+return		nil
+p		table
+
+Program
+..VarDecl(total)
+....Type(int)
+....IntLit(0) - int
+..VarDecl(cfg)
+....Table - table
+......Entry
+........StrLit("debug") - string
+........False - bool
+......Entry
+........StrLit("depth") - string
+........IntLit(3) - int
+..FuncDecl(first)
+....Param(xs)
+....Type(int)
+....Block
+......If
+........Or - bool
+..........Eq - bool
+............Call(len) - int
+..............Ident(xs) - table
+............IntLit(0) - int
+..........Eq - bool
+............Index - any
+..............Ident(xs) - table
+..............IntLit(0) - int
+............Nil - nil
+........Block
+..........Return
+............Neg - int
+..............IntLit(1) - int
+......Return
+........Index - any
+..........Ident(xs) - table
+..........IntLit(0) - int
+..FuncDecl(main)
+....Type(nil)
+....Block
+......Assign
+........Ident(p) - table
+........Table - table
+..........Entry
+............StrLit("name") - string
+............StrLit("x") - string
+..........Entry
+............IntLit(1) - int
+............IntLit(2) - int
+......Assign
+........Field(name) - any
+..........Ident(p) - table
+........Add - string
+..........StrLit("y") - string
+..........StrLit("z") - string
+......Assign
+........Ident(total) - int
+........Add - int
+..........Mul - int
+............Call(first) - int
+..............Table - table
+................Entry
+..................IntLit(7) - int
+............IntLit(2) - int
+..........IntLit(1) - int
+......ExprStmt
+........Call(print) - nil
+..........Ident(p) - table
+..........Ident(total) - int
+..........Gt - bool
+............Field(depth) - any
+..............Ident(cfg) - table
+............IntLit(2) - int

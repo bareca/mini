@@ -1,0 +1,3 @@
+int float string bool nil
+table int float string bool table nil
+table nil nil int string

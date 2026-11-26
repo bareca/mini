@@ -1,0 +1,16 @@
+half(x: float): float
+    return x / 2
+
+pick(flag: bool, a: int, b: float): float
+    if flag
+        return a
+    return b
+
+main(): nil
+    print(half(5), pick(true, 3, 1.5), pick(false, 3, 1.5))
+    t = {1, 2.5, "s", true}
+    f: float = t[0]
+    x: float = t[1]
+    print(f, x)
+    n: nil = nil
+    print(n, n == nil)

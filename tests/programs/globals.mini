@@ -1,0 +1,24 @@
+limit: int = 3
+names = {"a", "b", "c"}
+ratio: float = 2
+title: string = "T" + "!"
+counter: int = limit * 2
+
+bump(): int
+    counter = counter + 1
+    return counter
+
+is_even(n: int): bool
+    if n == 0
+        return true
+    return is_odd(n - 1)
+
+is_odd(n: int): bool
+    if n == 0
+        return false
+    return is_even(n - 1)
+
+main(): nil
+    print(limit, names, ratio, title, counter)
+    print(bump(), bump(), counter)
+    print(is_even(10), is_odd(7), is_even(7))

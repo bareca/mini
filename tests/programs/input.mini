@@ -1,0 +1,9 @@
+ask(prompt: string): int
+    return int(input(prompt))
+
+main(): nil
+    name: string = input("name? ")
+    n: int = ask("n? ")
+    print("hi " + name + ", double is", n * 2)
+    extra: string = input()
+    print("[" + extra + "]", len(extra))

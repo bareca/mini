@@ -1,0 +1,643 @@
+/* rt.c - run-time support library for the Mini language
+ *
+ * Linked with every compiled program.  Provides
+ *   - boxed dynamic values (the `any` type of table elements),
+ *   - hash tables (Lua-style universal containers, insertion ordered),
+ *   - immutable strings, printing, input and conversions,
+ *   - garbage collection through the Boehm collector (-DUSE_GC),
+ *   - a bigger stack for deeply recursive programs.
+ *
+ * Booleans cross the C <-> LLVM boundary as 32-bit ints.
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <stdarg.h>
+#include <math.h>
+#include <ctype.h>
+#include <errno.h>
+#include <signal.h>
+#include <unistd.h>
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
+
+#ifdef USE_GC
+#include <gc.h>
+#define ALLOC(n)        GC_MALLOC(n)
+#define ALLOC_ATOMIC(n) GC_MALLOC_ATOMIC(n)
+#else
+#define ALLOC(n)        calloc(1, (n))
+#define ALLOC_ATOMIC(n) calloc(1, (n))
+#endif
+
+/* ------------------------------------------------------------------ basics */
+
+enum { TAG_NIL, TAG_BOOL, TAG_INT, TAG_FLOAT, TAG_STR, TAG_TABLE };
+
+typedef struct Box {
+    int64_t tag;
+    union { int64_t i; double f; void *p; } u;
+} Box;
+
+typedef struct { Box *key; Box *val; } Entry;        /* key == NULL: deleted */
+typedef struct Table {
+    int64_t live, used, cap;                          /* entries              */
+    Entry *e;                                         /* insertion order      */
+    int64_t icap;                                     /* index size (pow 2)   */
+    int32_t *idx;                                     /* 0 empty, -1 deleted, k>0 => e[k-1] */
+} Table;
+
+static Box nil_box = { TAG_NIL, { 0 } };
+
+static const char *tag_name(int64_t t)
+{
+    switch (t) {
+    case TAG_NIL: return "nil";    case TAG_BOOL: return "bool";
+    case TAG_INT: return "int";    case TAG_FLOAT: return "float";
+    case TAG_STR: return "string"; default: return "table";
+    }
+}
+
+static void panic(int line, const char *fmt, ...)
+{
+    va_list ap;
+    fflush(stdout);
+    fprintf(stderr, "Runtime error");
+    if (line > 0) fprintf(stderr, " (line %d)", line);
+    fprintf(stderr, ": ");
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+    exit(1);
+}
+
+static void *xalloc(size_t n)
+{
+    void *p = ALLOC(n);
+    if (!p) { fputs("Runtime error: out of memory\n", stderr); exit(1); }
+    return p;
+}
+static void *xalloc_atomic(size_t n)
+{
+    void *p = ALLOC_ATOMIC(n);
+    if (!p) { fputs("Runtime error: out of memory\n", stderr); exit(1); }
+    return p;
+}
+
+/* ------------------------------------------------------------ start-up */
+
+static void fatal_signal(int sig)
+{
+    static const char msg[] =
+        "Runtime error: segmentation fault (most likely a stack overflow caused by "
+        "infinite or very deep recursion)\n";
+    (void)sig;
+    if (write(2, msg, sizeof msg - 1) < 0) { /* nothing to do */ }
+    _exit(139);
+}
+
+void rt_init(int argc, char **argv)
+{
+    (void)argc;
+#ifdef __linux__
+    /* Recursion replaces loops, so give the program a large stack (1 GiB or
+     * the hard limit).  The limit is applied at exec time, so re-exec once. */
+    if (!getenv("MINI_STACK_SET")) {
+        struct rlimit rl;
+        if (getrlimit(RLIMIT_STACK, &rl) == 0) {
+            rlim_t want = (rlim_t)1 << 30;
+            if (rl.rlim_max != RLIM_INFINITY && rl.rlim_max < want) want = rl.rlim_max;
+            if (rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < want) {
+                rl.rlim_cur = want;
+                if (setrlimit(RLIMIT_STACK, &rl) == 0) {
+                    setenv("MINI_STACK_SET", "1", 1);
+                    execv("/proc/self/exe", argv);       /* only returns on failure */
+                }
+            }
+        }
+    }
+#else
+    (void)argv;
+#endif
+#ifdef USE_GC
+    GC_INIT();
+#endif
+    stack_t ss;
+    ss.ss_size = 65536;
+    ss.ss_sp = malloc(ss.ss_size);
+    ss.ss_flags = 0;
+    if (ss.ss_sp && sigaltstack(&ss, NULL) == 0) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = fatal_signal;
+        sa.sa_flags = SA_ONSTACK;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGSEGV, &sa, NULL);
+        sigaction(SIGBUS, &sa, NULL);
+    }
+}
+
+/* ------------------------------------------------------------ boxes */
+
+void *rt_box_int(int64_t v)   { Box *b = xalloc(sizeof *b); b->tag = TAG_INT;   b->u.i = v; return b; }
+void *rt_box_float(double v)  { Box *b = xalloc(sizeof *b); b->tag = TAG_FLOAT; b->u.f = v; return b; }
+void *rt_box_bool(int32_t v)  { Box *b = xalloc(sizeof *b); b->tag = TAG_BOOL;  b->u.i = v != 0; return b; }
+void *rt_box_str(char *s)     { Box *b = xalloc(sizeof *b); b->tag = TAG_STR;   b->u.p = s; return b; }
+void *rt_box_table(void *t)
+{
+    if (!t) return &nil_box;                           /* a null table reference is nil */
+    Box *b = xalloc(sizeof *b); b->tag = TAG_TABLE; b->u.p = t; return b;
+}
+void *rt_box_nil(void)        { return &nil_box; }
+
+static void type_error(int line, const char *want, const Box *b)
+{
+    panic(line, "expected %s, got %s", want, tag_name(b->tag));
+}
+
+int64_t rt_unbox_int(void *p, int32_t line)
+{
+    Box *b = p;
+    if (b->tag != TAG_INT) type_error(line, "int", b);
+    return b->u.i;
+}
+double rt_unbox_float(void *p, int32_t line)
+{
+    Box *b = p;
+    if (b->tag == TAG_FLOAT) return b->u.f;
+    if (b->tag == TAG_INT)   return (double)b->u.i;
+    type_error(line, "float", b);
+    return 0;
+}
+int32_t rt_unbox_bool(void *p, int32_t line)
+{
+    Box *b = p;
+    if (b->tag != TAG_BOOL) type_error(line, "bool", b);
+    return (int32_t)b->u.i;
+}
+char *rt_unbox_str(void *p, int32_t line)
+{
+    Box *b = p;
+    if (b->tag != TAG_STR) type_error(line, "string", b);
+    return b->u.p;
+}
+void *rt_unbox_table(void *p, int32_t line)
+{
+    Box *b = p;
+    if (b->tag == TAG_NIL) return NULL;                /* nil is a valid table reference */
+    if (b->tag != TAG_TABLE) type_error(line, "table", b);
+    return b->u.p;
+}
+void *rt_check_table(void *t, int32_t line)
+{
+    if (!t) panic(line, "attempt to index a nil value");
+    return t;
+}
+int64_t rt_unbox_nil(void *p, int32_t line)
+{
+    Box *b = p;
+    if (b->tag != TAG_NIL) type_error(line, "nil", b);
+    return 0;
+}
+
+/* ------------------------------------------------------------ equality */
+
+int32_t rt_eq(void *pa, void *pb)
+{
+    Box *a = pa, *b = pb;
+    if ((a->tag == TAG_INT || a->tag == TAG_FLOAT) && (b->tag == TAG_INT || b->tag == TAG_FLOAT)) {
+        if (a->tag == TAG_INT && b->tag == TAG_INT) return a->u.i == b->u.i;
+        double x = a->tag == TAG_INT ? (double)a->u.i : a->u.f;
+        double y = b->tag == TAG_INT ? (double)b->u.i : b->u.f;
+        return x == y;
+    }
+    if (a->tag != b->tag) return 0;
+    switch (a->tag) {
+    case TAG_NIL:   return 1;
+    case TAG_BOOL:  return a->u.i == b->u.i;
+    case TAG_STR:   return strcmp(a->u.p, b->u.p) == 0;
+    default:        return a->u.p == b->u.p;           /* tables: identity */
+    }
+}
+
+/* ------------------------------------------------------------ tables */
+
+static uint64_t mix(uint64_t x)
+{
+    x ^= x >> 33; x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ULL;
+    x ^= x >> 33;
+    return x;
+}
+
+static uint64_t hash_key(const Box *k)
+{
+    switch (k->tag) {
+    case TAG_INT:  return mix((uint64_t)k->u.i);
+    case TAG_BOOL: return mix((uint64_t)k->u.i + 0x9e3779b97f4a7c15ULL);
+    case TAG_FLOAT: { uint64_t b; memcpy(&b, &k->u.f, sizeof b); return mix(b); }
+    case TAG_STR: {
+        uint64_t h = 1469598103934665603ULL;
+        for (const unsigned char *s = k->u.p; *s; s++) { h ^= *s; h *= 1099511628211ULL; }
+        return mix(h);
+    }
+    default: return mix((uint64_t)(uintptr_t)k->u.p);
+    }
+}
+
+static int key_eq(const Box *a, const Box *b)
+{
+    if (a->tag != b->tag) return 0;
+    switch (a->tag) {
+    case TAG_FLOAT: return a->u.f == b->u.f;
+    case TAG_STR:   return strcmp(a->u.p, b->u.p) == 0;
+    case TAG_TABLE: return a->u.p == b->u.p;
+    default:        return a->u.i == b->u.i;
+    }
+}
+
+/* floats with an integral value are the same key as the int (like Lua) */
+static const Box *norm_key(const Box *k, Box *tmp)
+{
+    if (k->tag == TAG_FLOAT) {
+        double f = k->u.f;
+        if (f != f) panic(0, "a table key cannot be NaN");
+        if (f == floor(f) && fabs(f) < 9.0e18) {
+            tmp->tag = TAG_INT; tmp->u.i = (int64_t)f;
+            return tmp;
+        }
+    }
+    return k;
+}
+
+static int64_t tfind(const Table *t, const Box *k, uint64_t h, uint64_t *slot)
+{
+    if (!t->icap) return -1;
+    uint64_t mask = (uint64_t)t->icap - 1, i = h & mask;
+    for (;;) {
+        int32_t s = t->idx[i];
+        if (s == 0) return -1;
+        if (s > 0 && key_eq(t->e[s - 1].key, k)) { if (slot) *slot = i; return s - 1; }
+        i = (i + 1) & mask;
+    }
+}
+
+static void tplace(Table *t, int64_t entry, uint64_t h)
+{
+    uint64_t mask = (uint64_t)t->icap - 1, i = h & mask;
+    while (t->idx[i] != 0) i = (i + 1) & mask;
+    t->idx[i] = (int32_t)(entry + 1);
+}
+
+static void tgrow(Table *t)
+{
+    int64_t ncap = t->live * 2 > 8 ? t->live * 2 : 8;
+    Entry *ne = xalloc((size_t)ncap * sizeof *ne);
+    int64_t n = 0;
+    for (int64_t i = 0; i < t->used; i++)
+        if (t->e[i].key) ne[n++] = t->e[i];
+    int64_t nicap = 16;
+    while (nicap < ncap * 2) nicap <<= 1;
+    int32_t *nidx = xalloc_atomic((size_t)nicap * sizeof *nidx);
+    memset(nidx, 0, (size_t)nicap * sizeof *nidx);
+    t->e = ne; t->used = n; t->cap = ncap; t->idx = nidx; t->icap = nicap;
+    for (int64_t i = 0; i < n; i++) tplace(t, i, hash_key(ne[i].key));
+}
+
+void *rt_table_new(void)
+{
+    return xalloc(sizeof(Table));
+}
+
+/* Core lookup / update.  `probe` may live on the C stack: a key box is
+ * allocated only when a new entry is really created. */
+static Box *tget(Table *t, const Box *probe)
+{
+    Box tmp;
+    const Box *k = norm_key(probe, &tmp);
+    int64_t i = tfind(t, k, hash_key(k), NULL);
+    return i < 0 ? &nil_box : t->e[i].val;
+}
+
+static void tset(Table *t, const Box *probe, Box *val)
+{
+    Box tmp;
+    if (probe->tag == TAG_NIL) panic(0, "a table key cannot be nil");
+    const Box *k = norm_key(probe, &tmp);
+    uint64_t h = hash_key(k), slot = 0;
+    int64_t i = tfind(t, k, h, &slot);
+    if (val->tag == TAG_NIL) {                         /* t[k] = nil deletes */
+        if (i >= 0) { t->e[i].key = NULL; t->e[i].val = NULL; t->idx[slot] = -1; t->live--; }
+        return;
+    }
+    if (i >= 0) { t->e[i].val = val; return; }
+    if (t->used == t->cap) tgrow(t);
+    Box *kb = xalloc(sizeof *kb);
+    *kb = *k;
+    int64_t n = t->used++;
+    t->e[n].key = kb; t->e[n].val = val; t->live++;
+    tplace(t, n, h);
+}
+
+void *rt_table_get(void *t, void *k) { return tget(t, k); }
+void *rt_table_get_i(void *t, int64_t i)
+{
+    Box k; k.tag = TAG_INT; k.u.i = i;
+    return tget(t, &k);
+}
+void *rt_table_get_s(void *t, char *s)
+{
+    Box k; k.tag = TAG_STR; k.u.p = s;
+    return tget(t, &k);
+}
+void rt_table_set(void *t, void *k, void *v) { tset(t, k, v); }
+void rt_table_set_i(void *t, int64_t i, void *v)
+{
+    Box k; k.tag = TAG_INT; k.u.i = i;
+    tset(t, &k, v);
+}
+void rt_table_set_s(void *t, char *s, void *v)
+{
+    Box k; k.tag = TAG_STR; k.u.p = s;
+    tset(t, &k, v);
+}
+int64_t rt_table_len(void *t) { return ((Table *)t)->live; }
+
+void *rt_table_keys(void *tp)
+{
+    Table *t = tp;
+    Table *r = rt_table_new();
+    int64_t n = 0;
+    for (int64_t i = 0; i < t->used; i++)
+        if (t->e[i].key) rt_table_set_i(r, n++, t->e[i].key);
+    return r;
+}
+
+/* ------------------------------------------------------------ strings */
+
+static char *new_string(size_t len)
+{
+    char *s = xalloc_atomic(len + 1);
+    s[len] = '\0';
+    return s;
+}
+
+char *rt_str_concat(char *a, char *b)
+{
+    size_t la = strlen(a), lb = strlen(b);
+    char *r = new_string(la + lb);
+    memcpy(r, a, la);
+    memcpy(r + la, b, lb);
+    return r;
+}
+int32_t rt_str_cmp(char *a, char *b) { int c = strcmp(a, b); return c < 0 ? -1 : c > 0; }
+int64_t rt_str_len(char *s)          { return (int64_t)strlen(s); }
+
+char *rt_str_index(char *s, int64_t i, int32_t line)
+{
+    int64_t n = (int64_t)strlen(s);
+    if (i < 0 || i >= n) panic(line, "string index %lld out of range (length %lld)", (long long)i, (long long)n);
+    char *r = new_string(1);
+    r[0] = s[i];
+    return r;
+}
+
+/* ------------------------------------------------------------ arithmetic */
+
+int64_t rt_idiv(int64_t a, int64_t b, int32_t line)
+{
+    if (b == 0) panic(line, "division by zero");
+    if (b == -1) return (int64_t)(0 - (uint64_t)a);
+    return a / b;
+}
+int64_t rt_imod(int64_t a, int64_t b, int32_t line)
+{
+    if (b == 0) panic(line, "modulo by zero");
+    if (b == -1) return 0;
+    return a % b;
+}
+
+/* ------------------------------------------------------------ formatting */
+
+typedef struct { char *p; size_t n, cap; } SBuf;
+
+static void sb_add(SBuf *sb, const char *s, size_t len)
+{
+    if (sb->n + len + 1 > sb->cap) {
+        size_t nc = (sb->n + len + 1) * 2;
+        char *np = xalloc_atomic(nc);
+        if (sb->n) memcpy(np, sb->p, sb->n);
+        sb->p = np; sb->cap = nc;
+    }
+    memcpy(sb->p + sb->n, s, len);
+    sb->n += len;
+    sb->p[sb->n] = '\0';
+}
+static void sb_str(SBuf *sb, const char *s) { sb_add(sb, s, strlen(s)); }
+
+/* shortest representation that round-trips, Python style (1.0, 0.1, 1e+20) */
+static void fmt_float(char *buf, size_t n, double d)
+{
+    if (d != d) { snprintf(buf, n, "nan"); return; }
+    if (isinf(d)) { snprintf(buf, n, d < 0 ? "-inf" : "inf"); return; }
+    int p;
+    for (p = 1; p <= 17; p++) {
+        snprintf(buf, n, "%.*e", p - 1, d);
+        if (strtod(buf, NULL) == d) break;
+    }
+    if (p > 17) p = 17;
+    const char *e = strchr(buf, 'e');
+    int x = e ? atoi(e + 1) : 0;
+    if (x >= -4 && x < 16) {
+        int decimals = p - 1 - x;
+        if (decimals < 0) decimals = 0;
+        snprintf(buf, n, "%.*f", decimals, d);
+        if (!strchr(buf, '.')) strncat(buf, ".0", n - strlen(buf) - 1);
+    }
+}
+
+static int is_ident(const char *s)
+{
+    if (!(isalpha((unsigned char)*s) || *s == '_')) return 0;
+    for (; *s; s++) if (!(isalnum((unsigned char)*s) || *s == '_')) return 0;
+    return 1;
+}
+
+static void fmt_box(SBuf *sb, const Box *b, int top, int depth);
+
+static void fmt_quoted(SBuf *sb, const char *s)
+{
+    sb_str(sb, "\"");
+    for (; *s; s++) {
+        switch (*s) {
+        case '\n': sb_str(sb, "\\n");  break;
+        case '\t': sb_str(sb, "\\t");  break;
+        case '\r': sb_str(sb, "\\r");  break;
+        case '\\': sb_str(sb, "\\\\"); break;
+        case '"':  sb_str(sb, "\\\""); break;
+        default:   sb_add(sb, s, 1);
+        }
+    }
+    sb_str(sb, "\"");
+}
+
+static void fmt_table(SBuf *sb, const Table *t, int depth)
+{
+    if (depth >= 8) { sb_str(sb, "{...}"); return; }
+    sb_str(sb, "{");
+    int64_t pos = 0;
+    int first = 1;
+    for (int64_t i = 0; i < t->used; i++) {
+        const Entry *en = &t->e[i];
+        if (!en->key) continue;
+        if (!first) sb_str(sb, ", ");
+        first = 0;
+        if (en->key->tag == TAG_INT && en->key->u.i == pos) {
+            pos++;                                      /* positional */
+        } else if (en->key->tag == TAG_STR && is_ident(en->key->u.p)) {
+            sb_str(sb, en->key->u.p); sb_str(sb, " = ");
+        } else {
+            sb_str(sb, "["); fmt_box(sb, en->key, 0, depth + 1); sb_str(sb, "] = ");
+        }
+        fmt_box(sb, en->val, 0, depth + 1);
+    }
+    sb_str(sb, "}");
+}
+
+static void fmt_box(SBuf *sb, const Box *b, int top, int depth)
+{
+    char tmp[64];
+    switch (b->tag) {
+    case TAG_NIL:   sb_str(sb, "nil"); break;
+    case TAG_BOOL:  sb_str(sb, b->u.i ? "true" : "false"); break;
+    case TAG_INT:   snprintf(tmp, sizeof tmp, "%lld", (long long)b->u.i); sb_str(sb, tmp); break;
+    case TAG_FLOAT: fmt_float(tmp, sizeof tmp, b->u.f); sb_str(sb, tmp); break;
+    case TAG_STR:   if (top) sb_str(sb, b->u.p); else fmt_quoted(sb, b->u.p); break;
+    default:        fmt_table(sb, b->u.p, depth); break;
+    }
+}
+
+/* ------------------------------------------------------------ printing */
+
+void rt_print_int(int64_t v)   { printf("%lld", (long long)v); }
+void rt_print_float(double v)  { char b[64]; fmt_float(b, sizeof b, v); fputs(b, stdout); }
+void rt_print_bool(int32_t v)  { fputs(v ? "true" : "false", stdout); }
+void rt_print_str(char *s)     { fputs(s, stdout); }
+void rt_print_nil(void)        { fputs("nil", stdout); }
+void rt_print_space(void)      { fputc(' ', stdout); }
+void rt_print_nl(void)         { fputc('\n', stdout); }
+
+void rt_print_any(void *p)
+{
+    SBuf sb = {0};
+    fmt_box(&sb, p, 1, 0);
+    if (sb.p) fputs(sb.p, stdout);
+}
+void rt_print_table(void *t)
+{
+    if (!t) { rt_print_nil(); return; }
+    Box b; b.tag = TAG_TABLE; b.u.p = t;
+    rt_print_any(&b);
+}
+
+char *rt_any_to_str(void *p)
+{
+    SBuf sb = {0};
+    fmt_box(&sb, p, 1, 0);
+    if (!sb.p) return new_string(0);
+    return sb.p;
+}
+
+/* ------------------------------------------------------------ input */
+
+char *rt_input(char *prompt)
+{
+    if (prompt) fputs(prompt, stdout);
+    fflush(stdout);
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t n = getline(&line, &cap, stdin);
+    if (n < 0) { free(line); return new_string(0); }       /* EOF -> "" */
+    while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) n--;
+    char *r = new_string((size_t)n);
+    memcpy(r, line, (size_t)n);
+    free(line);
+    return r;
+}
+
+/* ------------------------------------------------------------ conversions */
+
+int64_t rt_float_to_int(double d)
+{
+    if (d != d || d >= 9.2233720368547758e18 || d <= -9.2233720368547758e18)
+        panic(0, "cannot convert float %g to int (out of range)", d);
+    return (int64_t)d;
+}
+
+int64_t rt_str_to_int(char *s, int32_t line)
+{
+    char *end;
+    errno = 0;
+    const char *p = s;
+    while (isspace((unsigned char)*p)) p++;
+    long long v = strtoll(p, &end, 10);
+    if (end == p || errno == ERANGE) panic(line, "cannot convert \"%s\" to int", s);
+    while (isspace((unsigned char)*end)) end++;
+    if (*end) panic(line, "cannot convert \"%s\" to int", s);
+    return v;
+}
+
+double rt_str_to_float(char *s, int32_t line)
+{
+    char *end;
+    const char *p = s;
+    while (isspace((unsigned char)*p)) p++;
+    double v = strtod(p, &end);
+    if (end == p) panic(line, "cannot convert \"%s\" to float", s);
+    while (isspace((unsigned char)*end)) end++;
+    if (*end) panic(line, "cannot convert \"%s\" to float", s);
+    return v;
+}
+
+int64_t rt_any_to_int(void *p, int32_t line)
+{
+    Box *b = p;
+    switch (b->tag) {
+    case TAG_INT:   return b->u.i;
+    case TAG_BOOL:  return b->u.i;
+    case TAG_FLOAT: return rt_float_to_int(b->u.f);
+    case TAG_STR:   return rt_str_to_int(b->u.p, line);
+    default:        panic(line, "cannot convert %s to int", tag_name(b->tag));
+    }
+    return 0;
+}
+
+double rt_any_to_float(void *p, int32_t line)
+{
+    Box *b = p;
+    switch (b->tag) {
+    case TAG_INT:   return (double)b->u.i;
+    case TAG_FLOAT: return b->u.f;
+    case TAG_STR:   return rt_str_to_float(b->u.p, line);
+    default:        panic(line, "cannot convert %s to float", tag_name(b->tag));
+    }
+    return 0;
+}
+
+char *rt_any_type(void *p)
+{
+    return (char *)tag_name(((Box *)p)->tag);          /* static string literal */
+}
+
+int64_t rt_any_len(void *p, int32_t line)
+{
+    Box *b = p;
+    if (b->tag == TAG_STR)   return (int64_t)strlen(b->u.p);
+    if (b->tag == TAG_TABLE) return ((Table *)b->u.p)->live;
+    panic(line, "len() expects a string or a table, got %s", tag_name(b->tag));
+    return 0;
+}

@@ -1,0 +1,15 @@
+/* classic recursion */
+fact(n: int): int
+    if n <= 1
+        return 1
+    return n * fact(n - 1)
+
+fib(n: int): int
+    if n < 2
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+main(): nil
+    print(fact(10))
+    print(fib(20))
+    print("fact(20) =", fact(20))

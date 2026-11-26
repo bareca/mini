@@ -1,0 +1,4 @@
+main(): nil
+    s: string = "abc"
+    print(s[1])
+    print(s[3])
