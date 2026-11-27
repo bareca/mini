@@ -1,0 +1,38 @@
+{
+  "name": "mini-lang",
+  "displayName": "Mini Language",
+  "description": "Syntax highlighting, brackets and auto-indent for the Mini programming language (.mini)",
+  "version": "0.1.0",
+  "publisher": "bareca",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/bareca/mini" },
+  "engines": { "vscode": "^1.60.0" },
+  "categories": ["Programming Languages"],
+  "keywords": ["mini", "compiler", "llvm"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "mini",
+        "aliases": ["Mini", "mini"],
+        "extensions": [".mini"],
+        "firstLine": "^#!.*\\bmini\\b",
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mini",
+        "scopeName": "source.mini",
+        "path": "./syntaxes/mini.tmLanguage.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[mini]": {
+        "editor.insertSpaces": true,
+        "editor.tabSize": 4,
+        "editor.detectIndentation": false,
+        "editor.renderWhitespace": "boundary"
+      }
+    }
+  }
+}

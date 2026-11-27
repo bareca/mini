@@ -83,8 +83,14 @@ A script can also be executable: put `#!/usr/bin/env mini` on line 1, `chmod +x 
 Arch `sudo pacman -S base-devel flex bison clang gc`. (macOS is untested; its stock bison is too old, install bison from Homebrew.)
 If you unzipped on Windows and get `bad interpreter` / `^M` errors: `sed -i 's/\r$//' mini tests/run_tests.sh`.
 
-**Editor:** Mini forbids tabs in indentation. The project ships `.vscode/settings.json` and `.editorconfig`
-that force 4 spaces in VS Code. Otherwise use *Ctrl+Shift+P → Convert Indentation to Spaces*.
+**Editor (VS Code):** [`editors/vscode`](editors/vscode) is a small extension with syntax highlighting, bracket
+matching, auto-indent and 4-space indentation for `.mini` files (Mini rejects tabs).
+
+```sh
+cd editors/vscode && npx @vscode/vsce package      # builds mini-lang-0.1.0.vsix
+code --install-extension mini-lang-0.1.0.vsix      # then reload VS Code
+```
+Without the extension, use *Ctrl+Shift+P → Convert Indentation to Spaces* when you hit the tab error.
 
 ## Build, test, run from the source folder
 
@@ -197,7 +203,6 @@ All locals are `alloca`s in the entry block, so LLVM can promote them to registe
 
 - An `any` annotation (or generics) so helpers like `push(t, v)` can accept any value
 - String slicing and a few more string builtins
-- A VS Code extension for syntax highlighting
 - Syntax-error recovery instead of stopping at the first error
 
 ## License
