@@ -6,7 +6,7 @@ static const char *kind_names[] = {
     "Program", "FuncDecl", "Param", "Type",
     "VarDecl", "Assign", "If", "Return", "ExprStmt", "Block",
     "IntLit", "FloatLit", "StrLit", "True", "False", "Nil", "Ident",
-    "Call", "Index", "Field", "Table", "Entry",
+    "Call", "Index", "Field", "Slice", "Method", "Table", "Entry",
     "Or", "And", "Not", "Eq", "Ne", "Lt", "Le", "Gt", "Ge",
     "Add", "Sub", "Mul", "Div", "Mod", "Neg"
 };
@@ -92,7 +92,7 @@ static void print_node(const Node *n, int depth, int annotated, FILE *out)
 
     switch (n->kind) {
     case N_FUNC: case N_PARAM: case N_TYPE: case N_VARDECL:
-    case N_IDENT: case N_CALL: case N_FIELD:
+    case N_IDENT: case N_CALL: case N_FIELD: case N_METHOD:
     case N_INT: case N_FLOAT:
         if (n->text) fprintf(out, "(%s)", n->text);
         break;
@@ -115,6 +115,16 @@ static void print_node(const Node *n, int depth, int annotated, FILE *out)
         print_list(n->list, depth + 1, annotated, out);
         if (n->a) print_node(n->a, depth + 1, annotated, out);
         if (n->b) print_node(n->b, depth + 1, annotated, out);
+        return;
+    }
+    if (n->kind == N_SLICE) {                   /* show omitted bounds explicitly */
+        print_node(n->a, depth + 1, annotated, out);
+        const Node *bound[2] = { n->b, n->c };
+        for (int i = 0; i < 2; i++) {
+            if (bound[i]) { print_node(bound[i], depth + 1, annotated, out); continue; }
+            for (int d = 0; d < depth + 1; d++) fputs("..", out);
+            fputs("Omitted\n", out);
+        }
         return;
     }
     if (n->a) print_node(n->a, depth + 1, annotated, out);

@@ -10,6 +10,8 @@
  *             | expr '=' expr                (assignment / table declaration)
  *             | call | RETURN [expr]
  *   if_stmt   : 'if' expr block { 'elif' expr block } [ 'else' block ]
+ *   expr      : ... | expr '[' [expr] ':' [expr] ']'      (string slice)
+ *             | expr '.' IDENT '(' [args] ')'              (string method)
  *
  * The parser stops at the first syntax error (indentation based syntax makes
  * local recovery unreliable), freeing every partially built tree.
@@ -77,7 +79,7 @@ static Node *binop(NodeKind k, int line, int col, Node *l, Node *r)
 
 %type <node> program top_items top_item global_decl func_def
 %type <node> params_opt params param ret_opt block stmts stmt simple_stmt
-%type <node> if_stmt else_part expr call args_opt args table entries entry
+%type <node> if_stmt else_part expr opt_expr call args_opt args table entries entry
 
 %destructor { free($$); } <str>
 %destructor { ast_free($$); } <node>
@@ -177,7 +179,7 @@ simple_stmt
           $$ = node_new(N_ASSIGN, @2.first_line, @2.first_column);
           $$->a = $1; $$->b = $3; }
     | expr
-        { if ($1->kind != N_CALL) {
+        { if ($1->kind != N_CALL && $1->kind != N_METHOD) {
               diag_error($1->line, $1->col, "syntax error: only calls can be used as statements");
               ast_free($1); YYABORT;
           }
@@ -232,8 +234,19 @@ expr
     | MINUS expr %prec UMINUS
         { $$ = node_new(N_NEG, @1.first_line, @1.first_column); $$->a = $2; }
     | expr LBRACK expr RBRACK           { $$ = binop(N_INDEX, @2.first_line, @2.first_column, $1, $3); }
+    | expr LBRACK opt_expr COLON opt_expr RBRACK
+        { $$ = node_new(N_SLICE, @2.first_line, @2.first_column);
+          $$->a = $1; $$->b = $3; $$->c = $5; }
+    | expr DOT IDENT LPAR args_opt RPAR
+        { $$ = node_text(N_METHOD, @3.first_line, @3.first_column, $3);
+          $$->a = $1; $$->list = $5; }
     | expr DOT IDENT
         { $$ = node_text(N_FIELD, @3.first_line, @3.first_column, $3); $$->a = $1; }
+    ;
+
+opt_expr
+    : %empty                            { $$ = NULL; }
+    | expr                              { $$ = $1; }
     ;
 
 call

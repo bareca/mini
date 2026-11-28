@@ -8,7 +8,8 @@
 typedef enum { SYM_VAR, SYM_PARAM, SYM_FUNC, SYM_BUILTIN } SymKind;
 
 typedef enum {
-    BI_NONE, BI_PRINT, BI_INPUT, BI_LEN, BI_KEYS, BI_INT, BI_FLOAT, BI_STRING, BI_TYPE
+    BI_NONE, BI_PRINT, BI_INPUT, BI_LEN, BI_KEYS, BI_INT, BI_FLOAT, BI_STRING, BI_TYPE,
+    BI_FORMAT, BI_ORD, BI_CHR
 } Builtin;
 
 typedef struct Symbol {
@@ -29,6 +30,11 @@ typedef struct Symbol {
     int nlocals;
     char *slot;                /* codegen: name of the alloca                 */
 } Symbol;
+
+/* String methods:  s.upper(), s.find("x"), ...   (index stored in Node.ival) */
+typedef struct { const char *name; int nargs; Type ptypes[2]; Type ret; } MethodInfo;
+extern const MethodInfo string_methods[];
+extern const int n_string_methods;
 
 /* Runs the whole semantic phase.  Diagnostics are printed (sorted by
  * position) to stderr.  Returns the number of semantic errors. */

@@ -1,0 +1,12 @@
+main(): nil
+    name: string = "x"
+    n: int = 5
+    print(f"bad: {nme} and {n + "s"} and {name:.2f}")
+    print(name[1.5:2], n[0:1], {1,2}[0:1], name[:"a"])
+    print(name.shout(), n.upper(), name.find(3), name.find(), name.replace("a"), name.repeat("x"))
+    print(name.split(","), "a".join(5), name.upper)
+    x: any = 5
+    y: int = x + x
+    z: string = x.upper()
+    v: string = x[0:1]
+    print(ord(5), chr("a"), format(1), format(1, 2), ord(), chr(1, 2))

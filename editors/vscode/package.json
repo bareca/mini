@@ -1,20 +1,36 @@
 {
   "name": "mini-lang",
   "displayName": "Mini Language",
-  "description": "Syntax highlighting, brackets and auto-indent for the Mini programming language (.mini)",
-  "version": "0.1.0",
+  "description": "Syntax highlighting, brackets and auto-indent for the Mini programming language (.mini), including f-strings",
+  "version": "0.2.0",
   "publisher": "bareca",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/bareca/mini" },
-  "engines": { "vscode": "^1.60.0" },
-  "categories": ["Programming Languages"],
-  "keywords": ["mini", "compiler", "llvm"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bareca/mini"
+  },
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "mini",
+    "compiler",
+    "llvm"
+  ],
   "contributes": {
     "languages": [
       {
         "id": "mini",
-        "aliases": ["Mini", "mini"],
-        "extensions": [".mini"],
+        "aliases": [
+          "Mini",
+          "mini"
+        ],
+        "extensions": [
+          ".mini"
+        ],
         "firstLine": "^#!.*\\bmini\\b",
         "configuration": "./language-configuration.json"
       }

@@ -1,0 +1,9 @@
+main(): nil
+    name: string = "x"
+    n: int = 5
+    print(f"empty: {}")
+    print(f"spaces: { }")
+    print(f"nested: {f"x"}")
+    print(f"single } brace")
+    print(f"oops {name")
+    print(f"bad escape \q here {n}")

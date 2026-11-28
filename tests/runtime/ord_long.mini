@@ -1,0 +1,3 @@
+main(): nil
+    print(ord("a"))
+    print(ord("ab"))

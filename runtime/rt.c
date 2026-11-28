@@ -400,9 +400,10 @@ int64_t rt_str_len(char *s)          { return (int64_t)strlen(s); }
 char *rt_str_index(char *s, int64_t i, int32_t line)
 {
     int64_t n = (int64_t)strlen(s);
-    if (i < 0 || i >= n) panic(line, "string index %lld out of range (length %lld)", (long long)i, (long long)n);
+    int64_t j = i < 0 ? i + n : i;                      /* s[-1] is the last byte */
+    if (j < 0 || j >= n) panic(line, "string index %lld out of range (length %lld)", (long long)i, (long long)n);
     char *r = new_string(1);
-    r[0] = s[i];
+    r[0] = s[j];
     return r;
 }
 
@@ -640,4 +641,309 @@ int64_t rt_any_len(void *p, int32_t line)
     if (b->tag == TAG_TABLE) return ((Table *)b->u.p)->live;
     panic(line, "len() expects a string or a table, got %s", tag_name(b->tag));
     return 0;
+}
+
+
+/* ================================================================== slices */
+
+/* s[lo:hi] with Python semantics: negative bounds count from the end and
+ * out-of-range bounds are clamped. A missing end arrives as INT64_MAX. */
+char *rt_str_slice(char *s, int64_t lo, int64_t hi)
+{
+    int64_t n = (int64_t)strlen(s);
+    if (lo < 0) { lo += n; if (lo < 0) lo = 0; }
+    if (hi < 0) { hi += n; if (hi < 0) hi = 0; }
+    if (lo > n) lo = n;
+    if (hi > n) hi = n;
+    if (hi < lo) hi = lo;
+    char *r = new_string((size_t)(hi - lo));
+    memcpy(r, s + lo, (size_t)(hi - lo));
+    return r;
+}
+
+/* ============================================================ string methods */
+
+char *rt_str_upper(char *s)
+{
+    size_t n = strlen(s);
+    char *r = new_string(n);
+    for (size_t i = 0; i < n; i++) r[i] = (char)toupper((unsigned char)s[i]);
+    return r;
+}
+char *rt_str_lower(char *s)
+{
+    size_t n = strlen(s);
+    char *r = new_string(n);
+    for (size_t i = 0; i < n; i++) r[i] = (char)tolower((unsigned char)s[i]);
+    return r;
+}
+char *rt_str_strip(char *s)
+{
+    size_t a = 0, b = strlen(s);
+    while (a < b && isspace((unsigned char)s[a])) a++;
+    while (b > a && isspace((unsigned char)s[b - 1])) b--;
+    char *r = new_string(b - a);
+    memcpy(r, s + a, b - a);
+    return r;
+}
+int64_t rt_str_find(char *s, char *sub)
+{
+    char *p = strstr(s, sub);
+    return p ? (int64_t)(p - s) : -1;
+}
+int32_t rt_str_contains(char *s, char *sub)   { return strstr(s, sub) != NULL; }
+int32_t rt_str_startswith(char *s, char *pre) { return strncmp(s, pre, strlen(pre)) == 0; }
+int32_t rt_str_endswith(char *s, char *suf)
+{
+    size_t n = strlen(s), m = strlen(suf);
+    return m <= n && memcmp(s + n - m, suf, m) == 0;
+}
+
+char *rt_str_replace(char *s, char *old, char *rep)
+{
+    size_t n = strlen(s), lo = strlen(old), lr = strlen(rep);
+    SBuf sb = {0};
+    if (lo == 0) {                                   /* "ab".replace("", "-") == "-a-b-" */
+        for (size_t i = 0; i < n; i++) { sb_add(&sb, rep, lr); sb_add(&sb, s + i, 1); }
+        sb_add(&sb, rep, lr);
+    } else {
+        const char *p = s, *q;
+        while ((q = strstr(p, old)) != NULL) {
+            sb_add(&sb, p, (size_t)(q - p));
+            sb_add(&sb, rep, lr);
+            p = q + lo;
+        }
+        sb_str(&sb, p);
+    }
+    return sb.p ? sb.p : new_string(0);
+}
+
+static char *dup_range(const char *s, size_t len)
+{
+    char *r = new_string(len);
+    memcpy(r, s, len);
+    return r;
+}
+
+void *rt_str_split(char *s, char *sep, int32_t line)
+{
+    size_t ls = strlen(sep);
+    if (ls == 0) panic(line, "split() needs a non-empty separator");
+    Table *t = rt_table_new();
+    int64_t k = 0;
+    const char *p = s, *q;
+    while ((q = strstr(p, sep)) != NULL) {
+        rt_table_set_i(t, k++, rt_box_str(dup_range(p, (size_t)(q - p))));
+        p = q + ls;
+    }
+    rt_table_set_i(t, k, rt_box_str(dup_range(p, strlen(p))));
+    return t;
+}
+
+/* sep.join(table): joins the values in order; non-strings are converted */
+char *rt_str_join(char *sep, void *tp, int32_t line)
+{
+    Table *t = tp;
+    if (!t) panic(line, "join() expects a table, got nil");
+    SBuf sb = {0};
+    int first = 1;
+    for (int64_t i = 0; i < t->used; i++) {
+        if (!t->e[i].key) continue;
+        if (!first) sb_str(&sb, sep);
+        first = 0;
+        fmt_box(&sb, t->e[i].val, 1, 0);
+    }
+    return sb.p ? sb.p : new_string(0);
+}
+
+char *rt_str_repeat(char *s, int64_t n, int32_t line)
+{
+    size_t len = strlen(s);
+    if (n <= 0 || len == 0) return new_string(0);
+    if ((uint64_t)n > (1u << 30) / len) panic(line, "repeat(): result too large");
+    char *r = new_string(len * (size_t)n);
+    for (int64_t i = 0; i < n; i++) memcpy(r + (size_t)i * len, s, len);
+    return r;
+}
+
+/* ============================================================ ord / chr (UTF-8) */
+
+int64_t rt_ord(char *s, int32_t line)
+{
+    const unsigned char *u = (const unsigned char *)s;
+    int64_t cp; int len;
+    if (u[0] == 0)            panic(line, "ord() expects a string of length 1, got an empty string");
+    else if (u[0] < 0x80)     { cp = u[0]; len = 1; }
+    else if ((u[0] >> 5) == 6)  { cp = u[0] & 0x1F; len = 2; }
+    else if ((u[0] >> 4) == 14) { cp = u[0] & 0x0F; len = 3; }
+    else if ((u[0] >> 3) == 30) { cp = u[0] & 0x07; len = 4; }
+    else                      { cp = u[0]; len = 1; }            /* stray byte */
+    for (int i = 1; i < len; i++) {
+        if ((u[i] & 0xC0) != 0x80) panic(line, "ord(): invalid UTF-8 sequence");
+        cp = (cp << 6) | (u[i] & 0x3F);
+    }
+    if (u[len] != 0) panic(line, "ord() expects a string of length 1, got %lld bytes", (long long)strlen(s));
+    return cp;
+}
+
+char *rt_chr(int64_t cp, int32_t line)
+{
+    if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+        panic(line, "chr() argument %lld is not a valid code point", (long long)cp);
+    char buf[5]; int n;
+    if (cp < 0x80)        { buf[0] = (char)cp; n = 1; }
+    else if (cp < 0x800)  { buf[0] = (char)(0xC0 | (cp >> 6));  buf[1] = (char)(0x80 | (cp & 0x3F)); n = 2; }
+    else if (cp < 0x10000){ buf[0] = (char)(0xE0 | (cp >> 12)); buf[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                            buf[2] = (char)(0x80 | (cp & 0x3F)); n = 3; }
+    else                  { buf[0] = (char)(0xF0 | (cp >> 18)); buf[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                            buf[2] = (char)(0x80 | ((cp >> 6) & 0x3F)); buf[3] = (char)(0x80 | (cp & 0x3F)); n = 4; }
+    return dup_range(buf, (size_t)n);
+}
+
+/* ============================================================ format() */
+
+/* insert `sep` between groups of three digits of the integer part */
+static char *group_digits(const char *digits, char sep)
+{
+    size_t ilen = 0;
+    while (isdigit((unsigned char)digits[ilen])) ilen++;
+    size_t extra = ilen > 3 ? (ilen - 1) / 3 : 0;
+    char *r = new_string(strlen(digits) + extra);
+    size_t w = 0;
+    for (size_t i = 0; i < ilen; i++) {
+        if (i && (ilen - i) % 3 == 0) r[w++] = sep;
+        r[w++] = digits[i];
+    }
+    strcpy(r + w, digits + ilen);
+    return r;
+}
+
+/* format(value, spec) with a subset of Python's format-spec mini-language:
+ *   [[fill]align][sign][#][0][width][, or _][.precision][type]
+ *   align < > ^   sign + - (space)   type d f F e E g G % x X o b s       */
+char *rt_format(void *vp, char *spec, int32_t line)
+{
+    Box *b = vp;
+    char fill = ' ', align = 0, sign = '-', type = 0, group = 0;
+    int zero = 0, fill_explicit = 0, alt = 0;
+    long width = 0, prec = -1;
+    const char *p = spec;
+    size_t sl = strlen(spec);
+
+    if (sl >= 2 && strchr("<>^", spec[1]))      { fill = spec[0]; fill_explicit = 1; align = spec[1]; p = spec + 2; }
+    else if (sl >= 1 && strchr("<>^", spec[0])) { align = spec[0]; p = spec + 1; }
+    if (*p == '+' || *p == '-' || *p == ' ') sign = *p++;
+    if (*p == '#') { alt = 1; p++; }
+    if (*p == '0') { zero = 1; p++; }
+    while (isdigit((unsigned char)*p)) { width = width * 10 + (*p++ - '0'); if (width > 100000) panic(line, "format width too large"); }
+    if (*p == ',' || *p == '_') group = *p++;
+    if (*p == '.') {
+        p++;
+        if (!isdigit((unsigned char)*p)) panic(line, "invalid format spec '%s'", spec);
+        prec = 0;
+        while (isdigit((unsigned char)*p)) { prec = prec * 10 + (*p++ - '0'); if (prec > 1000) panic(line, "format precision too large"); }
+    }
+    if (*p) type = *p++;
+    if (*p) panic(line, "invalid format spec '%s'", spec);
+
+    int is_int = b->tag == TAG_INT, is_float = b->tag == TAG_FLOAT;
+    if (type == 0) type = is_int ? 'd' : is_float ? (prec >= 0 ? 'g' : 'r') : 's';
+
+    int numeric = 1, neg = 0;
+    char *digits = NULL;                       /* the number without its sign, or the text */
+    char tmp[1100];
+
+    switch (type) {
+    case 'd': case 'x': case 'X': case 'o': case 'b': {
+        if (!is_int) panic(line, "cannot format %s with format code '%c'", tag_name(b->tag), type);
+        int64_t v = b->u.i;
+        neg = v < 0;
+        uint64_t m = neg ? (uint64_t)0 - (uint64_t)v : (uint64_t)v;
+        if (type == 'd') snprintf(tmp, sizeof tmp, "%llu", (unsigned long long)m);
+        else if (type == 'x') snprintf(tmp, sizeof tmp, "%llx", (unsigned long long)m);
+        else if (type == 'X') snprintf(tmp, sizeof tmp, "%llX", (unsigned long long)m);
+        else if (type == 'o') snprintf(tmp, sizeof tmp, "%llo", (unsigned long long)m);
+        else {
+            char rev[72]; int k = 0;
+            if (m == 0) rev[k++] = '0';
+            while (m) { rev[k++] = (char)('0' + (m & 1)); m >>= 1; }
+            for (int i = 0; i < k; i++) tmp[i] = rev[k - 1 - i];
+            tmp[k] = '\0';
+        }
+        digits = dup_range(tmp, strlen(tmp));
+        break;
+    }
+    case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case '%': case 'r': {
+        if (!is_int && !is_float) panic(line, "cannot format %s with format code '%c'", tag_name(b->tag), type);
+        double d = is_int ? (double)b->u.i : b->u.f;
+        neg = signbit(d) && d == d;
+        double a = fabs(d);
+        int pr = prec < 0 ? 6 : (int)prec;
+        int n;
+        if (type == 'r') {
+            fmt_float(tmp, sizeof tmp, a);
+            digits = dup_range(tmp, strlen(tmp));
+        } else if (type == '%') {
+            n = snprintf(NULL, 0, "%.*f%%", pr, a * 100.0);
+            digits = new_string((size_t)n);
+            snprintf(digits, (size_t)n + 1, "%.*f%%", pr, a * 100.0);
+        } else {
+            char conv = type == 'F' ? 'f' : type;
+            char f2[5] = { '%', '.', '*', conv, '\0' };
+            int pp = (pr == 0 && (conv == 'g' || conv == 'G')) ? 1 : pr;
+            n = snprintf(NULL, 0, f2, pp, a);
+            digits = new_string((size_t)n);
+            snprintf(digits, (size_t)n + 1, f2, pp, a);
+        }
+        if (type == 'F' || type == 'E' || type == 'G') for (char *c = digits; *c; c++) *c = (char)toupper((unsigned char)*c);
+        break;
+    }
+    case 's': {
+        numeric = 0;
+        SBuf sb = {0};
+        fmt_box(&sb, b, 1, 0);
+        size_t len = sb.p ? sb.n : 0;
+        if (prec >= 0 && (size_t)prec < len) len = (size_t)prec;
+        digits = dup_range(sb.p ? sb.p : "", len);
+        break;
+    }
+    default:
+        panic(line, "unknown format code '%c'", type);
+    }
+
+    if (numeric && group && type != 'x' && type != 'X' && type != 'o' && type != 'b')
+        digits = group_digits(digits, group);
+
+    const char *sg = "";
+    if (numeric) sg = neg ? "-" : sign == '+' ? "+" : sign == ' ' ? " " : "";
+    if (numeric && alt && (type == 'x' || type == 'X' || type == 'o' || type == 'b')) {
+        char *pre = new_string(strlen(sg) + 2);          /* sign, then 0x / 0X / 0o / 0b */
+        strcpy(pre, sg);
+        pre[strlen(sg)] = '0';
+        pre[strlen(sg) + 1] = type;
+        sg = pre;
+    }
+    size_t total = strlen(sg) + strlen(digits);
+
+    if (zero) {
+        if (!fill_explicit) fill = '0';
+        if (!align) align = numeric ? '=' : '<';
+    }
+    if (!align) align = numeric ? '>' : '<';
+
+    size_t pad = (size_t)width > total ? (size_t)width - total : 0;
+    size_t left = 0, right = 0, mid = 0;
+    if (align == '<') right = pad;
+    else if (align == '>') left = pad;
+    else if (align == '^') { left = pad / 2; right = pad - left; }
+    else mid = pad;                                          /* '=' : between sign and digits */
+
+    char *r = new_string(left + strlen(sg) + mid + strlen(digits) + right);
+    char *w = r;
+    memset(w, fill, left); w += left;
+    memcpy(w, sg, strlen(sg)); w += strlen(sg);
+    memset(w, fill, mid); w += mid;
+    memcpy(w, digits, strlen(digits)); w += strlen(digits);
+    memset(w, fill, right);
+    return r;
 }

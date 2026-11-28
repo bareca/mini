@@ -1,0 +1,2 @@
+97
+Runtime error (line 3): ord() expects a string of length 1, got 2 bytes

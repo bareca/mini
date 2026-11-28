@@ -56,12 +56,13 @@ static Scope *global_scope;
 static Symbol *g_head, *g_tail; /* every user global, in source order   */
 static Symbol *cur_fn;          /* function being checked, NULL in globals */
 static int cur_item;            /* index of the global being initialised  */
-#define NBUILTINS 8
+#define NBUILTINS 11
 static Symbol builtins[NBUILTINS];
 
 static const char *predeclared[] = {
     "print", "input", "len", "keys", "int", "float", "string", "type",
-    "bool", "nil", "table", "true", "false", NULL
+    "format", "ord", "chr",
+    "bool", "nil", "table", "any", "true", "false", NULL
 };
 
 static int is_predeclared(const char *n)
@@ -133,7 +134,8 @@ static void init_builtins(void)
         {"print", BI_PRINT, TY_NIL},   {"input", BI_INPUT, TY_STRING},
         {"len", BI_LEN, TY_INT},       {"keys", BI_KEYS, TY_TABLE},
         {"int", BI_INT, TY_INT},       {"float", BI_FLOAT, TY_FLOAT},
-        {"string", BI_STRING, TY_STRING}, {"type", BI_TYPE, TY_STRING}
+        {"string", BI_STRING, TY_STRING}, {"type", BI_TYPE, TY_STRING},
+        {"format", BI_FORMAT, TY_STRING}, {"ord", BI_ORD, TY_INT}, {"chr", BI_CHR, TY_STRING}
     };
     for (int i = 0; i < NBUILTINS; i++) {
         memset(&builtins[i], 0, sizeof builtins[i]);
@@ -152,6 +154,7 @@ static Type type_from_name(const char *s)
     if (!strcmp(s, "bool"))   return TY_BOOL;
     if (!strcmp(s, "nil"))    return TY_NIL;
     if (!strcmp(s, "table"))  return TY_TABLE;
+    if (!strcmp(s, "any"))    return TY_ANY;     /* explicit "any value" (generic helpers) */
     return TY_UNDEF;
 }
 
@@ -191,6 +194,7 @@ static int assignable(Type from, Type to)
 {
     if (from == TY_UNDEF || to == TY_UNDEF) return 1;
     if (from == to) return 1;
+    if (to == TY_ANY) return 1;             /* anything can be stored in an `any` */
     if (from == TY_INT && to == TY_FLOAT) return 1;
     if (from == TY_NIL && to == TY_TABLE) return 1;   /* table references are nullable */
     if (from == TY_ANY) return 1;           /* checked at run time */
@@ -285,6 +289,62 @@ static Type check_binary(Node *e)
     return fail;
 }
 
+/* ------------------------------------------------------------- string methods */
+
+const MethodInfo string_methods[] = {
+    { "upper",      0, { TY_UNDEF,  TY_UNDEF  }, TY_STRING },
+    { "lower",      0, { TY_UNDEF,  TY_UNDEF  }, TY_STRING },
+    { "strip",      0, { TY_UNDEF,  TY_UNDEF  }, TY_STRING },
+    { "find",       1, { TY_STRING, TY_UNDEF  }, TY_INT    },
+    { "contains",   1, { TY_STRING, TY_UNDEF  }, TY_BOOL   },
+    { "startswith", 1, { TY_STRING, TY_UNDEF  }, TY_BOOL   },
+    { "endswith",   1, { TY_STRING, TY_UNDEF  }, TY_BOOL   },
+    { "replace",    2, { TY_STRING, TY_STRING }, TY_STRING },
+    { "split",      1, { TY_STRING, TY_UNDEF  }, TY_TABLE  },
+    { "join",       1, { TY_TABLE,  TY_UNDEF  }, TY_STRING },
+    { "repeat",     1, { TY_INT,    TY_UNDEF  }, TY_STRING },
+};
+const int n_string_methods = (int)(sizeof string_methods / sizeof string_methods[0]);
+
+static Type check_method(Node *e)
+{
+    Type rt = check_expr(e->a);
+    int n = 0;
+    for (Node *a = e->list; a; a = a->next) n++;
+    Type *at = calloc((size_t)(n ? n : 1), sizeof *at);
+    int i = 0;
+    for (Node *a = e->list; a; a = a->next) at[i++] = check_expr(a);
+
+    int idx = -1;
+    for (int k = 0; k < n_string_methods; k++)
+        if (!strcmp(string_methods[k].name, e->text)) idx = k;
+
+    Type result = TY_UNDEF;
+    if (idx < 0) {
+        serr(e->line, e->col, "Unknown string method '%s'", e->text);
+    } else {
+        const MethodInfo *m = &string_methods[idx];
+        e->ival = idx;
+        result = m->ret;
+        if (rt != TY_STRING && rt != TY_ANY && rt != TY_UNDEF)
+            serr(e->line, e->col, "Cannot call method '%s' on type %s (string methods only)",
+                 e->text, type_name(rt));
+        if (n != m->nargs) {
+            serr(e->line, e->col, "Method '%s' expects %d argument%s, got %d",
+                 e->text, m->nargs, m->nargs == 1 ? "" : "s", n);
+        } else {
+            i = 0;
+            for (Node *a = e->list; a; a = a->next, i++)
+                if (!assignable(at[i], m->ptypes[i]))
+                    serr(a->line, a->col,
+                         "Incompatible type %s in argument %d of method '%s' (expected %s)",
+                         type_name(at[i]), i + 1, e->text, type_name(m->ptypes[i]));
+        }
+    }
+    free(at);
+    return result;
+}
+
 /* ------------------------------------------------------------- calls */
 
 static void check_arg_count(Node *call, int got, int lo, int hi)
@@ -337,6 +397,24 @@ static Type check_builtin_call(Node *e, Symbol *s, Type *at, int n)
     case BI_STRING:
     case BI_TYPE:
         check_arg_count(e, n, 1, 1);
+        return TY_STRING;
+    case BI_FORMAT:
+        check_arg_count(e, n, 2, 2);
+        if (n == 2 && at[1] != TY_STRING && at[1] != TY_ANY && at[1] != TY_UNDEF)
+            serr(arg->next->line, arg->next->col,
+                 "Incompatible type %s in argument 2 of call to 'format' (expected string)", type_name(at[1]));
+        return TY_STRING;
+    case BI_ORD:
+        check_arg_count(e, n, 1, 1);
+        if (n == 1 && at[0] != TY_STRING && at[0] != TY_ANY && at[0] != TY_UNDEF)
+            serr(arg->line, arg->col, "Incompatible type %s in argument 1 of call to 'ord' (expected string)",
+                 type_name(at[0]));
+        return TY_INT;
+    case BI_CHR:
+        check_arg_count(e, n, 1, 1);
+        if (n == 1 && at[0] != TY_INT && at[0] != TY_ANY && at[0] != TY_UNDEF)
+            serr(arg->line, arg->col, "Incompatible type %s in argument 1 of call to 'chr' (expected int)",
+                 type_name(at[0]));
         return TY_STRING;
     default:
         return TY_UNDEF;
@@ -428,6 +506,26 @@ static Type check_expr(Node *e)
         } else if (bt != TY_UNDEF) {
             serr(e->line, e->col, "Operator '[]' cannot be applied to type %s", type_name(bt));
         }
+        break;
+    }
+
+    case N_METHOD:
+        t = check_method(e);
+        break;
+
+    case N_SLICE: {
+        Type bt = check_expr(e->a);
+        Type lt = e->b ? check_expr(e->b) : TY_INT;
+        Type ht = e->c ? check_expr(e->c) : TY_INT;
+        if (bt == TY_STRING || bt == TY_ANY) t = TY_STRING;
+        else if (bt == TY_TABLE)
+            serr(e->line, e->col, "Cannot slice a table (slicing works on strings)");
+        else if (bt != TY_UNDEF)
+            serr(e->line, e->col, "Operator '[:]' cannot be applied to type %s", type_name(bt));
+        if (lt != TY_INT && lt != TY_ANY && lt != TY_UNDEF)
+            serr(e->b->line, e->b->col, "Incompatible type %s as slice bound (expected int)", type_name(lt));
+        if (ht != TY_INT && ht != TY_ANY && ht != TY_UNDEF)
+            serr(e->c->line, e->c->col, "Incompatible type %s as slice bound (expected int)", type_name(ht));
         break;
     }
 
@@ -541,7 +639,9 @@ static void check_stmt(Node *s)
                         serr(tg->line, tg->col,
                              "Cannot find symbol '%s' (to declare it write: %s: <type> = ...)",
                              tg->text, tg->text);
-                    tg->type = TY_UNDEF;
+                    /* declare it anyway (with the value's type) so later uses don't cascade */
+                    tg->sym = declare_local(tg->text, SYM_VAR, vt, tg, tg->line, tg->col);
+                    tg->type = vt;
                 }
             } else if (sym->kind == SYM_FUNC || sym->kind == SYM_BUILTIN) {
                 serr(tg->line, tg->col, "Cannot assign to function '%s'", tg->text);

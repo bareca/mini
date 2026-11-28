@@ -456,6 +456,26 @@ static Val gen_builtin(Node *e)
         rcall(r.s, P, "rt_any_to_str", "%s %s", P, b.s);
         return r;
     }
+    case BI_FORMAT: {
+        Val v = gen_expr(e->list);
+        Val sp = coerce(gen_expr(e->list->next), TY_STRING, e->line);
+        Val b = box(v);
+        r.t = TY_STRING;
+        rcall(r.s, P, "rt_format", "%s %s, %s %s, i32 %d", P, b.s, P, sp.s, e->line);
+        return r;
+    }
+    case BI_ORD: {
+        Val a = coerce(gen_expr(e->list), TY_STRING, e->line);
+        r.t = TY_INT;
+        rcall(r.s, "i64", "rt_ord", "%s %s, i32 %d", P, a.s, e->line);
+        return r;
+    }
+    case BI_CHR: {
+        Val a = coerce(gen_expr(e->list), TY_INT, e->line);
+        r.t = TY_STRING;
+        rcall(r.s, P, "rt_chr", "i64 %s, i32 %d", a.s, e->line);
+        return r;
+    }
     case BI_TYPE: {
         Val a = gen_expr(e->list);
         switch (a.t) {                      /* statically known: no run-time work */
@@ -536,6 +556,46 @@ static Val gen_expr(Node *e)
         Val k = str_const(e->text);
         v.t = TY_ANY;
         rcall(v.s, P, "rt_table_get_s", "%s %s, %s %s", P, base.s, P, k.s);
+        return v;
+    }
+    case N_SLICE: {
+        Val base = coerce(gen_expr(e->a), TY_STRING, e->line);
+        Val lo = e->b ? coerce(gen_expr(e->b), TY_INT, e->b->line) : mkval(TY_INT, "0");
+        Val hi = e->c ? coerce(gen_expr(e->c), TY_INT, e->c->line) : mkval(TY_INT, "9223372036854775807");
+        v.t = TY_STRING;
+        rcall(v.s, P, "rt_str_slice", "%s %s, i64 %s, i64 %s", P, base.s, lo.s, hi.s);
+        return v;
+    }
+    case N_METHOD: {
+        const MethodInfo *m = &string_methods[e->ival];
+        Val recv = coerce(gen_expr(e->a), TY_STRING, e->line);
+        Val args[2];
+        int i = 0;
+        for (Node *a = e->list; a; a = a->next, i++)
+            args[i] = coerce(gen_expr(a), m->ptypes[i], a->line);
+
+        char fn[64], list[600];
+        snprintf(fn, sizeof fn, "rt_str_%s", m->name);
+        snprintf(list, sizeof list, "%s %s", P, recv.s);
+        for (i = 0; i < m->nargs; i++) {
+            char one[400];
+            snprintf(one, sizeof one, ", %s %.200s", llty(m->ptypes[i]), args[i].s);
+            strncat(list, one, sizeof list - strlen(list) - 1);
+        }
+        if (!strcmp(m->name, "split") || !strcmp(m->name, "join") || !strcmp(m->name, "repeat")) {
+            char one[40];
+            snprintf(one, sizeof one, ", i32 %d", e->line);
+            strncat(list, one, sizeof list - strlen(list) - 1);
+        }
+        v.t = m->ret;
+        if (m->ret == TY_BOOL) {
+            char c[40];
+            rcall(c, "i32", fn, "%s", list);
+            newtmp(v.s);
+            I("%s = icmp ne i32 %s, 0", v.s, c);
+        } else {
+            rcall(v.s, m->ret == TY_INT ? "i64" : P, fn, "%s", list);
+        }
         return v;
     }
     case N_TABLE: {
@@ -727,6 +787,10 @@ static void gen_init(Node *prog)
         if (s->type == TY_STRING) {
             Val e = str_const("");
             I("store %s %s, %s @mn_g_%s", P, e.s, pt, s->name);
+        } else if (s->type == TY_ANY) {
+            char t[40];
+            rcall(t, P, "rt_box_nil", "");
+            I("store %s %s, %s @mn_g_%s", P, t, pt, s->name);
         }
     }
     for (Node *it = prog->list; it; it = it->next) {
@@ -740,66 +804,52 @@ static void gen_init(Node *prog)
                allocas.p ? allocas.p : "", code.p ? code.p : "");
 }
 
+/* Runtime functions.  $P is the i8* type, $Q is i8** (both become "ptr" with
+ * opaque pointers). */
+static const char *const runtime_decls[] = {
+    "declare void @rt_init(i32, $Q)",
+    "declare $P @rt_box_int(i64)", "declare $P @rt_box_float(double)", "declare $P @rt_box_bool(i32)",
+    "declare $P @rt_box_str($P)", "declare $P @rt_box_table($P)", "declare $P @rt_box_nil()",
+    "declare i64 @rt_unbox_int($P, i32)", "declare double @rt_unbox_float($P, i32)",
+    "declare i32 @rt_unbox_bool($P, i32)", "declare $P @rt_unbox_str($P, i32)",
+    "declare $P @rt_unbox_table($P, i32)", "declare i64 @rt_unbox_nil($P, i32)",
+    "declare $P @rt_table_new()", "declare $P @rt_check_table($P, i32)",
+    "declare $P @rt_table_get($P, $P)", "declare $P @rt_table_get_i($P, i64)", "declare $P @rt_table_get_s($P, $P)",
+    "declare void @rt_table_set($P, $P, $P)", "declare void @rt_table_set_i($P, i64, $P)",
+    "declare void @rt_table_set_s($P, $P, $P)",
+    "declare i64 @rt_table_len($P)", "declare $P @rt_table_keys($P)",
+    "declare $P @rt_str_concat($P, $P)", "declare i32 @rt_str_cmp($P, $P)", "declare i64 @rt_str_len($P)",
+    "declare $P @rt_str_index($P, i64, i32)", "declare $P @rt_str_slice($P, i64, i64)",
+    "declare i32 @rt_eq($P, $P)", "declare i64 @rt_idiv(i64, i64, i32)", "declare i64 @rt_imod(i64, i64, i32)",
+    "declare i64 @rt_any_len($P, i32)",
+    "declare void @rt_print_int(i64)", "declare void @rt_print_float(double)", "declare void @rt_print_bool(i32)",
+    "declare void @rt_print_str($P)", "declare void @rt_print_nil()", "declare void @rt_print_table($P)",
+    "declare void @rt_print_any($P)", "declare void @rt_print_space()", "declare void @rt_print_nl()",
+    "declare $P @rt_input($P)",
+    "declare i64 @rt_float_to_int(double)", "declare i64 @rt_str_to_int($P, i32)",
+    "declare double @rt_str_to_float($P, i32)", "declare i64 @rt_any_to_int($P, i32)",
+    "declare double @rt_any_to_float($P, i32)", "declare $P @rt_any_to_str($P)", "declare $P @rt_any_type($P)",
+    "declare $P @rt_format($P, $P, i32)", "declare i64 @rt_ord($P, i32)", "declare $P @rt_chr(i64, i32)",
+    /* string methods */
+    "declare $P @rt_str_upper($P)", "declare $P @rt_str_lower($P)", "declare $P @rt_str_strip($P)",
+    "declare i64 @rt_str_find($P, $P)", "declare i32 @rt_str_contains($P, $P)",
+    "declare i32 @rt_str_startswith($P, $P)", "declare i32 @rt_str_endswith($P, $P)",
+    "declare $P @rt_str_replace($P, $P, $P)", "declare $P @rt_str_split($P, $P, i32)",
+    "declare $P @rt_str_join($P, $P, i32)", "declare $P @rt_str_repeat($P, i64, i32)",
+    NULL
+};
+
 static void emit_decls(FILE *out)
 {
-    fprintf(out,
-        "declare void @rt_init(i32, %s)\n"
-        "declare %s @rt_box_int(i64)\n"
-        "declare %s @rt_box_float(double)\n"
-        "declare %s @rt_box_bool(i32)\n"
-        "declare %s @rt_box_str(%s)\n"
-        "declare %s @rt_box_table(%s)\n"
-        "declare %s @rt_box_nil()\n"
-        "declare i64 @rt_unbox_int(%s, i32)\n"
-        "declare double @rt_unbox_float(%s, i32)\n"
-        "declare i32 @rt_unbox_bool(%s, i32)\n"
-        "declare %s @rt_unbox_str(%s, i32)\n"
-        "declare %s @rt_unbox_table(%s, i32)\n"
-        "declare i64 @rt_unbox_nil(%s, i32)\n",
-        PP, P, P, P, P, P, P, P, P, P, P, P, P, P, P, P, P);
-    fprintf(out,
-        "declare %s @rt_table_new()\n"
-        "declare %s @rt_check_table(%s, i32)\n"
-        "declare %s @rt_table_get(%s, %s)\n"
-        "declare %s @rt_table_get_i(%s, i64)\n"
-        "declare %s @rt_table_get_s(%s, %s)\n"
-        "declare void @rt_table_set(%s, %s, %s)\n"
-        "declare void @rt_table_set_i(%s, i64, %s)\n"
-        "declare void @rt_table_set_s(%s, %s, %s)\n"
-        "declare i64 @rt_table_len(%s)\n"
-        "declare %s @rt_table_keys(%s)\n",
-        P, P, P, P, P, P, P, P, P, P, P, P, P, P, P, P, P, P, P, P, P, P);
-    fprintf(out,
-        "declare %s @rt_str_concat(%s, %s)\n"
-        "declare i32 @rt_str_cmp(%s, %s)\n"
-        "declare i64 @rt_str_len(%s)\n"
-        "declare %s @rt_str_index(%s, i64, i32)\n"
-        "declare i32 @rt_eq(%s, %s)\n"
-        "declare i64 @rt_idiv(i64, i64, i32)\n"
-        "declare i64 @rt_imod(i64, i64, i32)\n"
-        "declare i64 @rt_any_len(%s, i32)\n",
-        P, P, P, P, P, P, P, P, P, P, P);
-    fprintf(out,
-        "declare void @rt_print_int(i64)\n"
-        "declare void @rt_print_float(double)\n"
-        "declare void @rt_print_bool(i32)\n"
-        "declare void @rt_print_str(%s)\n"
-        "declare void @rt_print_nil()\n"
-        "declare void @rt_print_table(%s)\n"
-        "declare void @rt_print_any(%s)\n"
-        "declare void @rt_print_space()\n"
-        "declare void @rt_print_nl()\n"
-        "declare %s @rt_input(%s)\n",
-        P, P, P, P, P);
-    fprintf(out,
-        "declare i64 @rt_float_to_int(double)\n"
-        "declare i64 @rt_str_to_int(%s, i32)\n"
-        "declare double @rt_str_to_float(%s, i32)\n"
-        "declare i64 @rt_any_to_int(%s, i32)\n"
-        "declare double @rt_any_to_float(%s, i32)\n"
-        "declare %s @rt_any_to_str(%s)\n"
-        "declare %s @rt_any_type(%s)\n\n",
-        P, P, P, P, P, P, P, P);
+    for (int i = 0; runtime_decls[i]; i++) {
+        for (const char *c = runtime_decls[i]; *c; c++) {
+            if (c[0] == '$' && c[1] == 'P') { fputs(P, out);  c++; }
+            else if (c[0] == '$' && c[1] == 'Q') { fputs(PP, out); c++; }
+            else fputc(*c, out);
+        }
+        fputc('\n', out);
+    }
+    fputc('\n', out);
 }
 
 void codegen_program(Node *prog, FILE *out, int opaque_ptrs)

@@ -1,0 +1,17 @@
+/* `any` lets one helper work with every kind of value */
+push(t, v: any)
+    t[len(t)] = v
+    return t
+
+describe(v: any): string
+    return f"{type(v)}:{v}"
+
+describe_all(t, i: int)
+    if i >= len(t)
+        return t
+    print(describe(t[i]))
+    return describe_all(t, i + 1)
+
+main(): nil
+    items = push(push(push(push({}, 42), "hello"), 2.5), {1, 2})
+    describe_all(items, 0)

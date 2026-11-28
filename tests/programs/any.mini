@@ -1,0 +1,34 @@
+push(t, v: any)
+    t[len(t)] = v
+    return t
+
+get_or(t, i: int, default: any): any
+    if t[i] == nil
+        return default
+    return t[i]
+
+identity(v: any): any
+    return v
+
+pair(a: any, b: any)
+    return {a, b}
+
+describe(v: any): string
+    return f"{type(v)}:{v}"
+
+counter: any = 0
+label: any = "start"
+
+main(): nil
+    xs = push(push(push({}, 1), "two"), 3.5)
+    print(xs)
+    print(get_or(xs, 1, "none"), get_or(xs, 9, "none"), get_or(xs, 9, 42))
+    print(describe(identity(7)), describe(identity("s")), describe(identity(2.5)), describe(identity(true)), describe(identity(nil)), describe(identity({1})))
+    print(pair(1, "a"), pair({}, nil))
+    n: int = identity(41)
+    print(n + 1, counter, label)
+    counter = "now a string"
+    label = 99
+    print(counter, label, type(counter), type(label))
+    s: string = identity("typed back")
+    print(s.upper())

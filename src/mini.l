@@ -56,6 +56,14 @@ static void begin_match(void)
 }
 #define YY_USER_ACTION begin_match();
 
+/* f-strings are desugared into ordinary tokens (see lex_fstring below); the
+ * extra tokens wait in this queue and are handed out by raw_lex() first. */
+typedef struct { int tok; YYSTYPE val; int line, col; } RawTok;
+static RawTok *rq;
+static int rq_head, rq_tail, rq_cap;
+static int in_fstring;                  /* scanning the inside of {...} */
+static int lex_fstring(void);
+
 static int word_or_keyword(void)
 {
     static const struct { const char *w; int tok; } kw[] = {
@@ -93,13 +101,26 @@ static char *decode_string(void)
 %}
 
 %option noyywrap nounput noinput
-%x COMMENT
+%x COMMENT FSKIP
 
 ID      [A-Za-z_][A-Za-z0-9_]*
 DIGITS  [0-9]+
 EXP     [eE][+-]?[0-9]+
 
+/* f"...": literal text, {{ and }} escapes, and {expression} where the
+ * expression may contain complete "string literals" but no braces. */
+FIN     [^{}"\n]|\"([^"\\\n]|\\.)*\"
+FCH     [^"\\\n{}]|\\.|"{{"|"}}"|"{"({FIN})+"}"
+
 %%
+
+    /* tokens produced by an earlier f-string come first */
+    if (!in_fstring && rq_head != rq_tail) {
+        RawTok *e = &rq[rq_head++];
+        yylval = e->val; tok_line = e->line; tok_col = e->col;
+        if (rq_head == rq_tail) rq_head = rq_tail = 0;
+        return e->tok;
+    }
 
 [ \t\r]+                    { /* blanks */ }
 "#!".*                      { if (tok_line != 1 || tok_col != 1)      /* shebang line only */
@@ -113,6 +134,17 @@ EXP     [eE][+-]?[0-9]+
 <COMMENT>"*"                { }
 <COMMENT><<EOF>>            { diag_error(cmt_line, cmt_col, "unterminated comment");
                               BEGIN(INITIAL); return 0; }
+
+f\"({FCH})*\"                { return lex_fstring(); }
+f\"({FCH})*\\?               { diag_error(tok_line, tok_col,
+                                  "malformed f-string (unterminated, unmatched or empty braces, or a bad {expression})");
+                              BEGIN(FSKIP);                 /* skip up to the closing quote */
+                              yylval.str = strdup("");
+                              return STR_LIT; }                /* keep the parser in sync */
+<FSKIP>[^"\n]*\"             { BEGIN(INITIAL); }
+<FSKIP>[^"\n]+              { BEGIN(INITIAL); }
+<FSKIP>\n                   { BEGIN(INITIAL); return RAW_NL; }
+<FSKIP><<EOF>>              { BEGIN(INITIAL); return 0; }
 
 {ID}                        { return word_or_keyword(); }
 
@@ -154,6 +186,193 @@ EXP     [eE][+-]?[0-9]+
               diag_error(tok_line, tok_col, "illegal character (0x%02X)", (unsigned char)yytext[0]); }
 
 %%
+
+/* ------------------------------------------------------------------------
+ * f-strings
+ *
+ *   f"Hi {name}, {x + 1:>5}"   ==>   ( "Hi " + string(name) + ", " + format(x + 1, ">5") )
+ *
+ * Literal parts keep the usual escapes ({{ and }} give literal braces).  The
+ * text inside each {...} is scanned by a nested flex buffer, so the tokens
+ * carry their real line/column and errors point into the f-string.
+ * ---------------------------------------------------------------------- */
+
+static void rq_push(int tok, YYSTYPE val, int line, int col)
+{
+    if (rq_tail == rq_cap) {
+        rq_cap = rq_cap ? rq_cap * 2 : 64;
+        rq = realloc(rq, (size_t)rq_cap * sizeof *rq);
+    }
+    rq[rq_tail].tok = tok;
+    rq[rq_tail].val = val;
+    rq[rq_tail].line = line;
+    rq[rq_tail].col = col;
+    rq_tail++;
+}
+static void rq_plain(int tok, int line, int col)
+{
+    YYSTYPE v; memset(&v, 0, sizeof v);
+    rq_push(tok, v, line, col);
+}
+static void rq_str(int tok, const char *text, int line, int col)
+{
+    YYSTYPE v; memset(&v, 0, sizeof v);
+    v.str = strdup(text);
+    rq_push(tok, v, line, col);
+}
+
+/* scan `text` as ordinary Mini tokens and queue them; returns how many */
+static int scan_expr(const char *text, int line, int col)
+{
+    YY_BUFFER_STATE orig = YY_CURRENT_BUFFER;
+    YY_BUFFER_STATE sub = yy_scan_bytes(text, (int)strlen(text));
+    cur_line = line; cur_col = col;
+    line_start = 0; line_has_tab = 0;
+    in_fstring = 1;
+    int count = 0, t;
+    for (;;) {
+        memset(&yylval, 0, sizeof yylval);
+        t = raw_lex();
+        if (t == 0) break;
+        if (t == RAW_NL) continue;
+        rq_push(t, yylval, tok_line, tok_col);
+        count++;
+    }
+    in_fstring = 0;
+    yy_delete_buffer(sub);
+    yy_switch_to_buffer(orig);
+    return count;
+}
+
+/* position of a ':' that starts a format spec (not inside brackets or strings) */
+static const char *find_spec_colon(const char *t)
+{
+    int depth = 0, in_str = 0;
+    for (const char *p = t; *p; p++) {
+        if (in_str) {
+            if (*p == '\\' && p[1]) p++;
+            else if (*p == '"') in_str = 0;
+            continue;
+        }
+        if (*p == '"') in_str = 1;
+        else if (*p == '(' || *p == '[') depth++;
+        else if (*p == ')' || *p == ']') depth--;
+        else if (*p == ':' && depth == 0) return p;
+    }
+    return NULL;
+}
+
+typedef struct { int is_expr; char *text; int off; } FSeg;
+
+static void fseg_add(FSeg **v, int *n, int *cap, int is_expr, const char *text, size_t len, int off)
+{
+    if (*n == *cap) { *cap = *cap ? *cap * 2 : 8; *v = realloc(*v, (size_t)*cap * sizeof **v); }
+    (*v)[*n].is_expr = is_expr;
+    (*v)[*n].text = malloc(len + 1);
+    memcpy((*v)[*n].text, text, len);
+    (*v)[*n].text[len] = '\0';
+    (*v)[*n].off = off;
+    (*n)++;
+}
+
+static int lex_fstring(void)
+{
+    if (in_fstring) {
+        diag_error(tok_line, tok_col, "f-strings cannot be nested inside f-string expressions");
+        yylval.str = strdup("");
+        return STR_LIT;
+    }
+    int line = tok_line, col = tok_col;
+    int end_line = cur_line, end_col = cur_col;
+    int save_ls = line_start, save_tab = line_has_tab, save_ind = phys_indent;
+
+    size_t n = (size_t)yyleng - 3;                       /* text between f" and " */
+    char *src = malloc(n + 1);
+    memcpy(src, yytext + 2, n);
+    src[n] = '\0';
+
+    FSeg *segs = NULL; int nseg = 0, cap = 0, has_expr = 0;
+    char *lit = malloc(n + 1);
+    size_t ln = 0;
+    int lit_off = 0;
+
+    for (size_t i = 0; i < n; ) {
+        char c = src[i];
+        if (c == '\\') {
+            char d = src[i + 1];
+            switch (d) {
+            case 'n': lit[ln++] = '\n'; break;
+            case 't': lit[ln++] = '\t'; break;
+            case 'r': lit[ln++] = '\r'; break;
+            case '\\': lit[ln++] = '\\'; break;
+            case '"': lit[ln++] = '"'; break;
+            default:  diag_error(line, col + 2 + (int)i, "invalid escape sequence (\\%c)", d);
+            }
+            i += 2;
+        } else if (c == '{' && src[i + 1] == '{') { lit[ln++] = '{'; i += 2;
+        } else if (c == '}' && src[i + 1] == '}') { lit[ln++] = '}'; i += 2;
+        } else if (c == '{') {
+            size_t start = i + 1, j = start;
+            int in_str = 0;
+            while (j < n) {
+                if (in_str) { if (src[j] == '\\') j++; else if (src[j] == '"') in_str = 0; }
+                else if (src[j] == '"') in_str = 1;
+                else if (src[j] == '}') break;
+                j++;
+            }
+            if (ln) fseg_add(&segs, &nseg, &cap, 0, lit, ln, lit_off);
+            ln = 0;
+            fseg_add(&segs, &nseg, &cap, 1, src + start, j - start, (int)start);
+            has_expr = 1;
+            i = j + 1;
+            lit_off = (int)i;
+        } else {
+            lit[ln++] = c;
+            i++;
+        }
+    }
+    if (ln || !has_expr) fseg_add(&segs, &nseg, &cap, 0, lit, ln, lit_off);
+
+    int ret;
+    if (!has_expr) {                                     /* plain text: an ordinary string */
+        yylval.str = strdup(segs[0].text);
+        ret = STR_LIT;
+    } else {
+        rq_plain(LPAR, line, col);
+        for (int k = 0; k < nseg; k++) {
+            int scol = col + 2 + segs[k].off;
+            if (k) rq_plain(PLUS, line, col);
+            if (!segs[k].is_expr) { rq_str(STR_LIT, segs[k].text, line, scol); continue; }
+
+            char *body = segs[k].text;
+            const char *colon = find_spec_colon(body);
+            char *spec = NULL;
+            if (colon) { spec = strdup(colon + 1); body[colon - body] = '\0'; }
+
+            rq_str(IDENT, spec ? "format" : "string", line, scol - 1);
+            rq_plain(LPAR, line, scol - 1);
+            if (scan_expr(body, line, scol) == 0)
+                diag_error(line, scol - 1, "empty expression in f-string");
+            if (spec) {
+                rq_plain(COMMA, line, scol);
+                rq_str(STR_LIT, spec, line, scol);
+                free(spec);
+            }
+            rq_plain(RPAR, line, scol);
+        }
+        rq_plain(RPAR, line, end_col - 1);
+        RawTok *e = &rq[rq_head++];
+        yylval = e->val; tok_line = e->line; tok_col = e->col;
+        if (rq_head == rq_tail) rq_head = rq_tail = 0;
+        ret = e->tok;
+    }
+
+    for (int k = 0; k < nseg; k++) free(segs[k].text);
+    free(segs); free(src); free(lit);
+    cur_line = end_line; cur_col = end_col;
+    line_start = save_ls; line_has_tab = save_tab; phys_indent = save_ind;
+    return ret;
+}
 
 /* ------------------------------------------------------------------------
  * Layout filter

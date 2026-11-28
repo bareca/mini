@@ -1,0 +1,3 @@
+main(): nil
+    t: table = nil
+    print("-".join(t))

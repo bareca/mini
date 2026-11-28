@@ -1,0 +1,12 @@
+main(): nil
+    s: string = "  The Quick, Brown Fox  "
+    print("[" + s.strip() + "]", s.upper(), s.lower())
+    print(s.find("Quick"), s.find("slow"), s.find(""), s.find("o"))
+    print(int(s.contains("Brown")), int(s.startswith("  The")), int(s.endswith("Fox")), int(s.endswith("  ")), int(s.contains("zzz")))
+    print(s.replace("o", "0"), "aaa".replace("a", "bb"), "ab".replace("", "-"), "abc".replace("x", "y"))
+    print("a,b,c".split(","), "a,,b,".split(","), "".split(","), "abc".split("abc"), "a--b--c".split("--"))
+    print(", ".join({1, 2, 3}), "-".join({"a"}), "[" + "-".join({}) + "]", "".join({"x", "y"}), " ".join("a b c".split(" ")))
+    print("ab".repeat(3), "[" + "x".repeat(0) + "]", "[" + "x".repeat(-2) + "]", "[" + "".repeat(5) + "]")
+    print(ord("a"), ord("Z"), ord("é"), ord("€"), chr(65), chr(233), chr(8364), chr(ord("a") + 1))
+    words = "the quick brown fox".split(" ")
+    print(len(words), words[2].upper(), words[0].repeat(2))

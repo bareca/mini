@@ -1,0 +1,21 @@
+greeting: string = "Hello"
+
+main(): nil
+    name: string = "Dinis"
+    age: int = 21
+    pi: float = 3.14159265
+    t = {name = "Zed", tags = {"a", "b"}}
+    print(f"My name is {name}")
+    print(f"plain text, no braces")
+    print(f"")
+    print(f"{name}")
+    print(f"{name} is {age} years old and {age + 1} next year")
+    print(f"pi ~ {pi:.2f}, padded [{age:>5}] [{age:<5}] [{age:^5}] [{age:05d}] [{age:*>6}]")
+    print(f"escapes: [\t] [\"] {{braces}} and {{{name}}} and \\ done")
+    print(f"table: {t.name} {t["name"]} {t.tags[1]} {len(t.tags)}")
+    print(f"{name.upper()} {name[1:3]} {name.find("n")} {"lit" + "eral"} {name.repeat(2)}")
+    print(f"{greeting}, {name}!" + " Bye.")
+    print(f"{age * 2:>8.3f}|{255:#x}|{1234567:,}|{0.256:.1%}|{age:+d}")
+    print(f"a" + f"b{age}" + f"{age}c")
+    x: int = 7
+    print(f"{x}{x}{x} {x * x}")

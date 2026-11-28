@@ -1,0 +1,6 @@
+Line 4, column 11: malformed f-string (unterminated, unmatched or empty braces, or a bad {expression})
+Line 5, column 21: empty expression in f-string
+Line 6, column 22: f-strings cannot be nested inside f-string expressions
+Line 7, column 11: malformed f-string (unterminated, unmatched or empty braces, or a bad {expression})
+Line 8, column 11: malformed f-string (unterminated, unmatched or empty braces, or a bad {expression})
+Line 9, column 24: invalid escape sequence (\q)

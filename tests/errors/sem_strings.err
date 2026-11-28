@@ -1,0 +1,21 @@
+Line 4, column 19: Cannot find symbol 'nme'
+Line 4, column 31: Operator '+' cannot be applied to types int, string
+Line 5, column 16: Incompatible type float as slice bound (expected int)
+Line 5, column 25: Operator '[:]' cannot be applied to type int
+Line 5, column 37: Cannot slice a table (slicing works on strings)
+Line 5, column 50: Incompatible type string as slice bound (expected int)
+Line 6, column 16: Unknown string method 'shout'
+Line 6, column 27: Cannot call method 'upper' on type int (string methods only)
+Line 6, column 46: Incompatible type int in argument 1 of method 'find' (expected string)
+Line 6, column 55: Method 'find' expects 1 argument, got 0
+Line 6, column 68: Method 'replace' expects 2 arguments, got 1
+Line 6, column 94: Incompatible type string in argument 1 of method 'repeat' (expected int)
+Line 7, column 37: Incompatible type int in argument 1 of method 'join' (expected table)
+Line 7, column 46: Operator '.' cannot be applied to type string
+Line 9, column 16: Operator '+' cannot be applied to types any, any (cast an operand, e.g. int(x))
+Line 12, column 15: Incompatible type int in argument 1 of call to 'ord' (expected string)
+Line 12, column 23: Incompatible type string in argument 1 of call to 'chr' (expected int)
+Line 12, column 29: Function 'format' expects 2 arguments, got 1
+Line 12, column 50: Incompatible type int in argument 2 of call to 'format' (expected string)
+Line 12, column 54: Function 'ord' expects 1 argument, got 0
+Line 12, column 61: Function 'chr' expects 1 argument, got 2

@@ -3,21 +3,57 @@
   "name": "Mini",
   "scopeName": "source.mini",
   "patterns": [
-    { "include": "#shebang" },
-    { "include": "#comment" },
-    { "include": "#string" },
-    { "include": "#number" },
-    { "include": "#function-definition" },
-    { "include": "#type-annotation" },
-    { "include": "#declaration" },
-    { "include": "#keyword" },
-    { "include": "#constant" },
-    { "include": "#builtin-call" },
-    { "include": "#function-call" },
-    { "include": "#type" },
-    { "include": "#property" },
-    { "include": "#operator" },
-    { "include": "#punctuation" }
+    {
+      "include": "#shebang"
+    },
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#fstring"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#function-definition"
+    },
+    {
+      "include": "#type-annotation"
+    },
+    {
+      "include": "#declaration"
+    },
+    {
+      "include": "#keyword"
+    },
+    {
+      "include": "#constant"
+    },
+    {
+      "include": "#method-call"
+    },
+    {
+      "include": "#builtin-call"
+    },
+    {
+      "include": "#function-call"
+    },
+    {
+      "include": "#type"
+    },
+    {
+      "include": "#property"
+    },
+    {
+      "include": "#operator"
+    },
+    {
+      "include": "#punctuation"
+    }
   ],
   "repository": {
     "shebang": {
@@ -28,45 +64,87 @@
       "name": "comment.block.mini",
       "begin": "/\\*",
       "end": "\\*/",
-      "beginCaptures": { "0": { "name": "punctuation.definition.comment.begin.mini" } },
-      "endCaptures": { "0": { "name": "punctuation.definition.comment.end.mini" } }
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.begin.mini"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.end.mini"
+        }
+      }
     },
     "string": {
       "name": "string.quoted.double.mini",
       "begin": "\"",
       "end": "\"|$",
-      "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.mini" } },
-      "endCaptures": { "0": { "name": "punctuation.definition.string.end.mini" } },
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.mini"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.mini"
+        }
+      },
       "patterns": [
-        { "match": "\\\\[ntr\\\\\"]", "name": "constant.character.escape.mini" },
-        { "match": "\\\\.", "name": "invalid.illegal.escape.mini" }
+        {
+          "match": "\\\\[ntr\\\\\"]",
+          "name": "constant.character.escape.mini"
+        },
+        {
+          "match": "\\\\.",
+          "name": "invalid.illegal.escape.mini"
+        }
       ]
     },
     "number": {
       "patterns": [
-        { "match": "\\b\\d+\\.\\d+(?:[eE][+-]?\\d+)?\\b|\\b\\d+[eE][+-]?\\d+\\b", "name": "constant.numeric.float.mini" },
-        { "match": "\\b\\d+\\b", "name": "constant.numeric.integer.mini" }
+        {
+          "match": "\\b\\d+\\.\\d+(?:[eE][+-]?\\d+)?\\b|\\b\\d+[eE][+-]?\\d+\\b",
+          "name": "constant.numeric.float.mini"
+        },
+        {
+          "match": "\\b\\d+\\b",
+          "name": "constant.numeric.integer.mini"
+        }
       ]
     },
     "function-definition": {
       "match": "^([A-Za-z_][A-Za-z0-9_]*)(?=\\()",
-      "captures": { "1": { "name": "entity.name.function.mini" } }
+      "captures": {
+        "1": {
+          "name": "entity.name.function.mini"
+        }
+      }
     },
     "type-annotation": {
-      "match": "(:)\\s*\\b(int|float|string|bool|nil|table)\\b",
+      "match": "(:)\\s*\\b(int|float|string|bool|nil|table|any)\\b",
       "captures": {
-        "1": { "name": "punctuation.separator.annotation.mini" },
-        "2": { "name": "storage.type.mini" }
+        "1": {
+          "name": "punctuation.separator.annotation.mini"
+        },
+        "2": {
+          "name": "storage.type.mini"
+        }
       }
     },
     "declaration": {
-      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\b(?=\\s*:\\s*(?:int|float|string|bool|nil|table)\\b)",
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\b(?=\\s*:\\s*(?:int|float|string|bool|nil|table|any)\\b)",
       "name": "variable.other.declaration.mini"
     },
     "keyword": {
       "patterns": [
-        { "match": "\\b(if|elif|else|return)\\b", "name": "keyword.control.mini" },
-        { "match": "\\b(and|or|not)\\b", "name": "keyword.operator.logical.mini" }
+        {
+          "match": "\\b(if|elif|else|return)\\b",
+          "name": "keyword.control.mini"
+        },
+        {
+          "match": "\\b(and|or|not)\\b",
+          "name": "keyword.operator.logical.mini"
+        }
       ]
     },
     "constant": {
@@ -74,7 +152,7 @@
       "name": "constant.language.mini"
     },
     "builtin-call": {
-      "match": "\\b(print|input|len|keys|type|int|float|string)\\b(?=\\s*\\()",
+      "match": "\\b(print|input|len|keys|type|format|ord|chr|int|float|string)\\b(?=\\s*\\()",
       "name": "support.function.builtin.mini"
     },
     "function-call": {
@@ -82,29 +160,128 @@
       "name": "entity.name.function.call.mini"
     },
     "type": {
-      "match": "\\b(int|float|string|bool|table)\\b",
+      "match": "\\b(int|float|string|bool|table|any)\\b",
       "name": "storage.type.mini"
     },
     "property": {
       "match": "(\\.)([A-Za-z_][A-Za-z0-9_]*)",
       "captures": {
-        "1": { "name": "punctuation.accessor.mini" },
-        "2": { "name": "variable.other.property.mini" }
+        "1": {
+          "name": "punctuation.accessor.mini"
+        },
+        "2": {
+          "name": "variable.other.property.mini"
+        }
       }
     },
     "operator": {
       "patterns": [
-        { "match": "==|!=|<=|>=|<|>", "name": "keyword.operator.comparison.mini" },
-        { "match": "=", "name": "keyword.operator.assignment.mini" },
-        { "match": "[+\\-*/%]", "name": "keyword.operator.arithmetic.mini" }
+        {
+          "match": "==|!=|<=|>=|<|>",
+          "name": "keyword.operator.comparison.mini"
+        },
+        {
+          "match": "=",
+          "name": "keyword.operator.assignment.mini"
+        },
+        {
+          "match": "[+\\-*/%]",
+          "name": "keyword.operator.arithmetic.mini"
+        }
       ]
     },
     "punctuation": {
       "patterns": [
-        { "match": ",", "name": "punctuation.separator.comma.mini" },
-        { "match": ":", "name": "punctuation.separator.colon.mini" },
-        { "match": "[{}\\[\\]()]", "name": "punctuation.section.bracket.mini" }
+        {
+          "match": ",",
+          "name": "punctuation.separator.comma.mini"
+        },
+        {
+          "match": ":",
+          "name": "punctuation.separator.colon.mini"
+        },
+        {
+          "match": "[{}\\[\\]()]",
+          "name": "punctuation.section.bracket.mini"
+        }
       ]
+    },
+    "fstring": {
+      "name": "string.quoted.double.fstring.mini",
+      "begin": "\\b(f)(\")",
+      "end": "\"|$",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.type.string.prefix.mini"
+        },
+        "2": {
+          "name": "punctuation.definition.string.begin.mini"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.mini"
+        }
+      },
+      "patterns": [
+        {
+          "match": "\\{\\{|\\}\\}",
+          "name": "constant.character.escape.brace.mini"
+        },
+        {
+          "match": "\\\\[ntr\\\\\"]",
+          "name": "constant.character.escape.mini"
+        },
+        {
+          "match": "\\\\.",
+          "name": "invalid.illegal.escape.mini"
+        },
+        {
+          "include": "#fstring-expression"
+        }
+      ]
+    },
+    "fstring-expression": {
+      "name": "meta.interpolation.mini",
+      "begin": "\\{",
+      "end": "\\}|$",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.begin.mini"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.end.mini"
+        }
+      },
+      "patterns": [
+        {
+          "match": "(:)([^\\[\\]{}\"]*)(?=\\})",
+          "captures": {
+            "1": {
+              "name": "punctuation.separator.format-spec.mini"
+            },
+            "2": {
+              "name": "constant.other.format-spec.mini"
+            }
+          }
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "method-call": {
+      "match": "(\\.)([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+      "captures": {
+        "1": {
+          "name": "punctuation.accessor.mini"
+        },
+        "2": {
+          "name": "entity.name.function.method.mini"
+        }
+      }
     }
   }
 }

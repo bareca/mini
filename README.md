@@ -62,7 +62,7 @@ sudo apt install build-essential flex bison clang libgc-dev
 # 2. get the sources, build, install the `mini` command into ~/.local/bin (no sudo)
 unzip mini-compiler.zip && cd mini
 make
-make test          # optional: 38 tests
+make test          # optional: 51 tests
 make install       # or: make install BIN_NAME=glmini   (choose the command name)
                    # or: sudo make install PREFIX=/usr/local   (all users)
 
@@ -97,7 +97,7 @@ Without the extension, use *Ctrl+Shift+P → Convert Indentation to Spaces* when
 ```sh
 make                      # builds ./minic and build/rt.o
 ./mini run   prog.mini    # compile + run (without installing)
-make test                 # 38 tests (programs, run-time errors, diagnostics, snapshots)
+make test                 # 51 tests (programs, run-time errors, diagnostics, snapshots)
 ```
 
 The compiler itself (same options as your deiGo compiler):
@@ -117,11 +117,35 @@ If you use bare `llc`, run `opt -O2` first — tail-call elimination happens in 
 ## The language
 
 **Seven keywords:** `and or not if elif else return`.
-`int float string bool nil table true false print input len keys type` are *predeclared identifiers*
-(they cannot be redefined, but they are not keywords).
+`int float string bool nil table any true false print input len keys type format ord chr` are *predeclared
+identifiers* (they cannot be redefined, but they are not keywords).
 
-**Types:** `int` (64-bit), `float` (double), `string` (immutable, byte based), `nil`, `bool`, and `table`.
+**Types:** `int` (64-bit), `float` (double), `string` (immutable, UTF-8 bytes), `nil`, `bool`, and `table`.
 Annotations are mandatory for the five scalar types and may be left out only for tables.
+`any` is an explicit "any value" type for generic helpers (see below).
+
+### Strings
+
+```python
+name: string = "Dinis"
+age: int = 21
+print(f"My name is {name}, next year {age + 1}")        /* f-strings, like Python */
+print(f"pi ~ {3.14159:.2f} [{age:>5}] [{age:05d}] [{255:#x}] [{1234567:,}] [{0.256:.1%}]")
+print(f"{{literal braces}} and {name.upper()} and {t["key"]}")
+print(name[1:3], name[:2], name[-2:], name[:])           /* slices; negative and out-of-range bounds like Python */
+```
+
+* **f-strings:** `f"... {expr} ..."`. The expression can be anything (calls, methods, indexing, even string literals).
+  `{{` and `}}` give literal braces. A `:spec` after the expression is a Python-style format spec:
+  `[[fill]align][sign][#][0][width][,|_][.precision][type]` with align `< > ^`, types `d f F e E g G % x X o b s`.
+  The lexer rewrites `f"a{x}b"` into `("a" + string(x) + "b")` and `{x:spec}` into `format(x, "spec")`.
+* **Slicing:** `s[a:b]`, `s[a:]`, `s[:b]`, `s[:]`. Negative bounds count from the end, out-of-range bounds are clamped.
+  `s[-1]` is the last byte. Slicing works on strings only.
+* **Methods:** `s.upper()` `s.lower()` `s.strip()` `s.find(sub)` (-1 if missing) `s.contains(sub)` `s.startswith(p)`
+  `s.endswith(p)` `s.replace(old, new)` `s.split(sep)` → table · `sep.join(table)` · `s.repeat(n)`.
+  Calling a method on an `any` value checks at run time that it is a string.
+* **Functions:** `len(s)`, `ord(c)` / `chr(n)` (Unicode code points), `format(value, spec)`, `string(x)`.
+* Strings are UTF-8 *bytes*: `len("é")` is 2 and slices/indexes cut by byte (like C), while `ord`/`chr` use whole code points.
 
 ```
 /* comments: C style, can span lines or sit on one line */
@@ -160,9 +184,28 @@ A table is a hash map with insertion order: lists, dictionaries, trees and graph
 `t[k] = nil` deletes. Missing keys read as `nil`. Float keys with an integral value equal the int key.
 Table references are **nullable** (`node.left == nil`); indexing a nil raises a run-time error.
 
-Elements have the internal type `any`. An `any` value is converted, with a run-time check, wherever a type is
+Table elements have type `any`. An `any` value is converted, with a run-time check, wherever a type is
 required (`x: int = t[0]`, function arguments, `return`, `if` conditions, or an operator whose other operand has a
 concrete type). `any op any` is a compile error — cast one side: `int(t[0]) + int(t[1])`. `==`/`!=` with `any` compare dynamically.
+
+### `any`: generic helpers
+
+You can also write `any` yourself, for variables, parameters and return types. Any value can be stored in an `any`
+(it is boxed), and `type(x)` tells you what is inside:
+
+```python
+push(t, v: any)                      /* works for ints, strings, tables, nil ... */
+    t[len(t)] = v
+    return t
+
+describe(v: any): string
+    return f"{type(v)}: {v}"
+
+main(): nil
+    xs = push(push({}, 1), "two")
+    print(describe(xs[1]))           /* string: two */
+    n: int = xs[0]                   /* checked when it flows back into a typed context */
+```
 
 ### Conversions
 `int → float` happens implicitly; everything else needs `int()`, `float()` or `string()`.
@@ -172,13 +215,13 @@ concrete type). `any op any` is a compile error — cast one side: `int(t[0]) + 
 
 1. **Predeclared identifiers instead of keywords** — keeps the keyword count at exactly 7.
 2. **No annotation ⇒ `table`** (variables, parameters, return types). So a procedure must say `: nil`.
-   A function that cannot return an arbitrary value (a generic `push(t, v)` is impossible; write `v: int`).
-   If you want generics, add `if (!strcmp(s, "any")) return TY_ANY;` to `type_from_name()` in `semantic.c`.
+   Generic helpers use an explicit `any` annotation instead (the escape hatch is opt-in, so scalars stay explicit).
 3. **Conditions must be `bool`** (no Lua/Python truthiness) — consistent with static typing.
 4. **`int` is 64-bit**, not Python's arbitrary precision.
 5. **Table keys start at 0** (Python-like). Change the `pos` counter in `gen_expr`/`N_TABLE` for 1-based.
 6. **Scoping is per block**; a function's parameters and top-level locals share one scope.
-7. **Beyond `print`/`input`:** `len`, `keys`, `int`, `float`, `string`, `type` — without them tables and strings cannot be traversed or converted.
+7. **Beyond `print`/`input`:** `len`, `keys`, `int`, `float`, `string`, `type`, `format`, `ord`, `chr`, plus string *methods*
+   (so names like `find`, `split` or `join` are not reserved: only the builtin functions above are).
 8. The parser **stops at the first syntax error** (error recovery is unreliable with INDENT/DEDENT); lexical errors after it are still reported.
 
 ## How recursion is made practical
@@ -201,8 +244,7 @@ All locals are `alloca`s in the entry block, so LLVM can promote them to registe
 
 ## Ideas / roadmap
 
-- An `any` annotation (or generics) so helpers like `push(t, v)` can accept any value
-- String slicing and a few more string builtins
+- Table slicing (`t[1:]`) and more table helpers (`sort`, `pop`, ...)
 - Syntax-error recovery instead of stopping at the first error
 
 ## License

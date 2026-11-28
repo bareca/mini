@@ -1,0 +1,3 @@
+main(): nil
+    print("abc".split(","))
+    print("abc".split(""))

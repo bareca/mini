@@ -1,0 +1,8 @@
+show(v: any): any
+    n: int = v
+    print(n)
+    return v
+
+main(): nil
+    show(5)
+    show("five")

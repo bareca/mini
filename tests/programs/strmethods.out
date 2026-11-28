@@ -1,0 +1,9 @@
+[The Quick, Brown Fox]   THE QUICK, BROWN FOX     the quick, brown fox  
+6 -1 0 15
+1 1 0 1 0
+  The Quick, Br0wn F0x   bbbbbb -a-b- abc
+{"a", "b", "c"} {"a", "", "b", ""} {""} {"", ""} {"a", "b", "c"}
+1, 2, 3 a [] xy a b c
+ababab [] [] []
+97 90 233 8364 A é € b
+4 BROWN thethe

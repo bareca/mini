@@ -1,0 +1,3 @@
+main(): nil
+    print("before")
+    print(format(1, ".x"))
