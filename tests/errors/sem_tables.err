@@ -1,0 +1,14 @@
+Line 6, column 13: Unknown table method 'upper'
+Line 6, column 24: Unknown string method 'append'
+Line 6, column 37: Unknown method 'nosuch'
+Line 6, column 49: Method 'contains' exists for both strings and tables: declare the receiver as string or table
+Line 6, column 64: Cannot call method 'pop' on type int (strings and tables only)
+Line 7, column 17: Incompatible type string in argument 1 of method 'pop' (expected int)
+Line 7, column 25: Method 'pop' expects 0 to 1 arguments, got 2
+Line 7, column 38: Method 'insert' expects 2 arguments, got 1
+Line 7, column 58: Incompatible type int in argument 1 of method 'extend' (expected table)
+Line 7, column 64: Method 'sort' expects 0 arguments, got 1
+Line 8, column 15: Incompatible type string as slice bound (expected int)
+Line 8, column 22: Operator '[:]' cannot be applied to type int
+Line 8, column 31: Method 'contains' expects 1 argument, got 0
+Line 11, column 19: Incompatible type int in declaration of 'w' (expected string)

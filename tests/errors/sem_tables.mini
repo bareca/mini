@@ -1,0 +1,11 @@
+main(): nil
+    t = {1, 2}
+    s: string = "x"
+    n: int = 3
+    x: any = t
+    print(t.upper(), s.append(1), x.nosuch(), x.contains(1), n.pop())
+    print(t.pop("a"), t.pop(1, 2), t.insert(1), t.extend(5), t.sort(1))
+    print(t[1:"a"], n[1:2], t.contains())
+    y: int = t.pop()
+    z: table = t.append(1).append(2)
+    w: string = t.index(1)

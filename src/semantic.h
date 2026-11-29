@@ -31,10 +31,13 @@ typedef struct Symbol {
     char *slot;                /* codegen: name of the alloca                 */
 } Symbol;
 
-/* String methods:  s.upper(), s.find("x"), ...   (index stored in Node.ival) */
-typedef struct { const char *name; int nargs; Type ptypes[2]; Type ret; } MethodInfo;
+/* Methods:  s.upper(), t.append(x), ...
+ * Node.flag = 0 -> string method, 1 -> table method;  Node.ival = index in the table */
+typedef struct { const char *name; int minargs, nargs; Type ptypes[2]; Type ret; } MethodInfo;
 extern const MethodInfo string_methods[];
 extern const int n_string_methods;
+extern const MethodInfo table_methods[];
+extern const int n_table_methods;
 
 /* Runs the whole semantic phase.  Diagnostics are printed (sorted by
  * position) to stderr.  Returns the number of semantic errors. */

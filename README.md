@@ -47,7 +47,7 @@ flowchart LR
     G --> H["native executable"]
 ```
 
-Try the programs in [`examples/`](examples/) (recursion, tables, trees, graph search, quicksort, flattening nested tables).
+Try the programs in [`examples/`](examples/) (recursion, lists, strings, generics, trees, graph search, quicksort, flattening nested tables).
 
 ## Install (any PC) and use it like `python3 file.py`
 
@@ -62,7 +62,7 @@ sudo apt install build-essential flex bison clang libgc-dev
 # 2. get the sources, build, install the `mini` command into ~/.local/bin (no sudo)
 unzip mini-compiler.zip && cd mini
 make
-make test          # optional: 51 tests
+make test          # optional: 64 tests
 make install       # or: make install BIN_NAME=glmini   (choose the command name)
                    # or: sudo make install PREFIX=/usr/local   (all users)
 
@@ -97,7 +97,7 @@ Without the extension, use *Ctrl+Shift+P → Convert Indentation to Spaces* when
 ```sh
 make                      # builds ./minic and build/rt.o
 ./mini run   prog.mini    # compile + run (without installing)
-make test                 # 51 tests (programs, run-time errors, diagnostics, snapshots)
+make test                 # 64 tests (programs, run-time errors, diagnostics, snapshots)
 ```
 
 The compiler itself (same options as your deiGo compiler):
@@ -140,7 +140,7 @@ print(name[1:3], name[:2], name[-2:], name[:])           /* slices; negative and
   `[[fill]align][sign][#][0][width][,|_][.precision][type]` with align `< > ^`, types `d f F e E g G % x X o b s`.
   The lexer rewrites `f"a{x}b"` into `("a" + string(x) + "b")` and `{x:spec}` into `format(x, "spec")`.
 * **Slicing:** `s[a:b]`, `s[a:]`, `s[:b]`, `s[:]`. Negative bounds count from the end, out-of-range bounds are clamped.
-  `s[-1]` is the last byte. Slicing works on strings only.
+  `s[-1]` is the last byte. Slices also work on tables (see below); on an `any` value they pick string or table at run time.
 * **Methods:** `s.upper()` `s.lower()` `s.strip()` `s.find(sub)` (-1 if missing) `s.contains(sub)` `s.startswith(p)`
   `s.endswith(p)` `s.replace(old, new)` `s.split(sep)` → table · `sep.join(table)` · `s.repeat(n)`.
   Calling a method on an `any` value checks at run time that it is a string.
@@ -183,6 +183,32 @@ A table is a hash map with insertion order: lists, dictionaries, trees and graph
 `{1, 2, 3}` uses keys `0, 1, 2`; `{name = "x"}` uses string keys; `{[expr] = v}` any key.
 `t[k] = nil` deletes. Missing keys read as `nil`. Float keys with an integral value equal the int key.
 Table references are **nullable** (`node.left == nil`); indexing a nil raises a run-time error.
+
+#### Lists: slices and methods
+
+The **list part** of a table is the run of integer keys `0, 1, 2, ...` up to the first gap. Slices and the methods
+below work on it (so `{1, 2, k = "v"}[:]` is `{1, 2}`); `copy()` and `contains()` look at every entry.
+
+```python
+t = {5, 3, 8, 1}
+print(t[1:], t[:2], t[-2:], t[1:3])           /* {3, 8, 1} {5, 3} {8, 1} {3, 8}: a new table, like Python */
+print(t.copy().sort(), t.copy().sort().reverse())   /* {1, 3, 5, 8} {8, 5, 3, 1} */
+t.append(9).append(7)                          /* mutating methods return the table, so they chain */
+print(t.pop(), t.pop(0), t.pop(-2), t)         /* 7 5 1 {3, 8, 9} */
+```
+
+| method | does |
+|---|---|
+| `t.append(v)` · `t.insert(i, v)` · `t.extend(other)` | add elements (return `t`); `insert` clamps and accepts negative `i` |
+| `t.pop()` · `t.pop(i)` | remove and return an element (`pop()` is the last one; `i` may be negative) |
+| `t.remove(v)` | remove the first element equal to `v` (error if absent), returns `t` |
+| `t.index(v)` · `t.contains(v)` | position of `v` (-1 if absent) · is `v` stored under any key? |
+| `t.sort()` · `t.reverse()` | in place, stable; `sort` needs all numbers or all strings (return `t`; use `t.copy()` to keep the original) |
+| `t.copy()` | shallow copy of every entry |
+
+`append(nil)`/`insert(i, nil)` are errors (tables cannot store `nil`). Methods on a `nil` table raise a run-time error.
+The name `contains` exists for strings and tables, so on an `any` receiver write the receiver's type first
+(`s: string = x`), the other method names are unambiguous.
 
 Table elements have type `any`. An `any` value is converted, with a run-time check, wherever a type is
 required (`x: int = t[0]`, function arguments, `return`, `if` conditions, or an operator whose other operand has a
@@ -244,7 +270,7 @@ All locals are `alloca`s in the entry block, so LLVM can promote them to registe
 
 ## Ideas / roadmap
 
-- Table slicing (`t[1:]`) and more table helpers (`sort`, `pop`, ...)
+- More table helpers (`values()`, `min`/`max`/`sum`) and slice steps (`s[::2]`)
 - Syntax-error recovery instead of stopping at the first error
 
 ## License

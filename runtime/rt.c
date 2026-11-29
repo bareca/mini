@@ -48,6 +48,7 @@ typedef struct Table {
     Entry *e;                                         /* insertion order      */
     int64_t icap;                                     /* index size (pow 2)   */
     int32_t *idx;                                     /* 0 empty, -1 deleted, k>0 => e[k-1] */
+    int64_t hint;                                     /* keys 0..hint-1 are known to exist (list part) */
 } Table;
 
 static Box nil_box = { TAG_NIL, { 0 } };
@@ -331,7 +332,10 @@ static void tset(Table *t, const Box *probe, Box *val)
     uint64_t h = hash_key(k), slot = 0;
     int64_t i = tfind(t, k, h, &slot);
     if (val->tag == TAG_NIL) {                         /* t[k] = nil deletes */
-        if (i >= 0) { t->e[i].key = NULL; t->e[i].val = NULL; t->idx[slot] = -1; t->live--; }
+        if (i >= 0) {
+            t->e[i].key = NULL; t->e[i].val = NULL; t->idx[slot] = -1; t->live--;
+            if (k->tag == TAG_INT && k->u.i >= 0 && k->u.i < t->hint) t->hint = k->u.i;
+        }
         return;
     }
     if (i >= 0) { t->e[i].val = val; return; }
@@ -945,5 +949,204 @@ char *rt_format(void *vp, char *spec, int32_t line)
     memset(w, fill, mid); w += mid;
     memcpy(w, digits, strlen(digits)); w += strlen(digits);
     memset(w, fill, right);
+    return r;
+}
+
+
+/* =========================================================== table slices / methods */
+
+/* The "list part" of a table is the run of integer keys 0, 1, 2, ... up to the
+ * first gap.  Its length is cached in `hint` so that append stays O(1). */
+
+static Table *need_table(void *tp, int32_t line)
+{
+    if (!tp) panic(line, "attempt to index a nil value");
+    return tp;
+}
+
+static Box *list_at(Table *t, int64_t i)
+{
+    Box k; k.tag = TAG_INT; k.u.i = i;
+    return tget(t, &k);
+}
+
+static void list_put(Table *t, int64_t i, Box *v)
+{
+    Box k; k.tag = TAG_INT; k.u.i = i;
+    tset(t, &k, v);
+}
+
+static int64_t list_len(Table *t)
+{
+    int64_t i = t->hint;
+    Box k; k.tag = TAG_INT;
+    for (;;) {
+        k.u.i = i;
+        if (tfind(t, &k, hash_key(&k), NULL) < 0) break;
+        i++;
+    }
+    t->hint = i;
+    return i;
+}
+
+static void list_remove_at(Table *t, int64_t j, int64_t n)
+{
+    for (int64_t k = j; k + 1 < n; k++) list_put(t, k, list_at(t, k + 1));
+    list_put(t, n - 1, &nil_box);                          /* deletes the last key */
+}
+
+void *rt_tbl_slice(void *tp, int64_t lo, int64_t hi, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t);
+    if (lo < 0) { lo += n; if (lo < 0) lo = 0; }
+    if (hi < 0) { hi += n; if (hi < 0) hi = 0; }
+    if (lo > n) lo = n;
+    if (hi > n) hi = n;
+    Table *r = rt_table_new();
+    for (int64_t i = lo; i < hi; i++) list_put(r, i - lo, list_at(t, i));
+    return r;
+}
+
+/* s[a:b] on a value whose type is only known at run time */
+void *rt_any_slice(void *p, int64_t lo, int64_t hi, int32_t line)
+{
+    Box *b = p;
+    if (b->tag == TAG_STR)   return rt_box_str(rt_str_slice(b->u.p, lo, hi));
+    if (b->tag == TAG_TABLE) return rt_box_table(rt_tbl_slice(b->u.p, lo, hi, line));
+    panic(line, "cannot slice %s (only strings and tables)", tag_name(b->tag));
+    return NULL;
+}
+
+void *rt_tbl_append(void *tp, void *v, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    if (((Box *)v)->tag == TAG_NIL) panic(line, "append(): tables cannot store nil");
+    list_put(t, list_len(t), v);
+    return t;
+}
+
+void *rt_tbl_pop(void *tp, int64_t i, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t);
+    if (n == 0) panic(line, "pop() from an empty table");
+    int64_t j = i < 0 ? i + n : i;
+    if (j < 0 || j >= n) panic(line, "pop index %lld out of range (list length %lld)", (long long)i, (long long)n);
+    Box *val = list_at(t, j);
+    list_remove_at(t, j, n);
+    return val;
+}
+
+void *rt_tbl_insert(void *tp, int64_t i, void *v, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    if (((Box *)v)->tag == TAG_NIL) panic(line, "insert(): tables cannot store nil");
+    int64_t n = list_len(t);
+    if (i < 0) { i += n; if (i < 0) i = 0; }
+    if (i > n) i = n;
+    for (int64_t k = n; k > i; k--) list_put(t, k, list_at(t, k - 1));
+    list_put(t, i, v);
+    return t;
+}
+
+void *rt_tbl_remove(void *tp, void *v, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t);
+    for (int64_t i = 0; i < n; i++) {
+        if (rt_eq(list_at(t, i), v)) { list_remove_at(t, i, n); return t; }
+    }
+    panic(line, "remove(): value not found");
+    return NULL;
+}
+
+void *rt_tbl_extend(void *tp, void *op, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    Table *o = need_table(op, line);
+    int64_t n2 = list_len(o);                              /* snapshot: t.extend(t) is fine */
+    for (int64_t i = 0; i < n2; i++) list_put(t, list_len(t), list_at(o, i));
+    return t;
+}
+
+int64_t rt_tbl_index(void *tp, void *v, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t);
+    for (int64_t i = 0; i < n; i++)
+        if (rt_eq(list_at(t, i), v)) return i;
+    return -1;
+}
+
+/* is the value stored under any key? (works for lists and for dictionaries) */
+int32_t rt_tbl_contains(void *tp, void *v, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    for (int64_t i = 0; i < t->used; i++)
+        if (t->e[i].key && rt_eq(t->e[i].val, v)) return 1;
+    return 0;
+}
+
+void *rt_tbl_reverse(void *tp, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t);
+    for (int64_t i = 0; i < n / 2; i++) {
+        Box *a = list_at(t, i), *b = list_at(t, n - 1 - i);
+        list_put(t, i, b);
+        list_put(t, n - 1 - i, a);
+    }
+    return t;
+}
+
+static int sort_le(const Box *a, const Box *b)             /* a <= b, same kind guaranteed */
+{
+    if (a->tag == TAG_STR) return strcmp(a->u.p, b->u.p) <= 0;
+    if (a->tag == TAG_INT && b->tag == TAG_INT) return a->u.i <= b->u.i;
+    double x = a->tag == TAG_INT ? (double)a->u.i : a->u.f;
+    double y = b->tag == TAG_INT ? (double)b->u.i : b->u.f;
+    return x <= y;
+}
+
+/* stable ascending sort of the list part (all numbers, or all strings) */
+void *rt_tbl_sort(void *tp, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t);
+    if (n < 2) return t;
+    Box **a = xalloc((size_t)n * sizeof *a);
+    Box **tmp = xalloc((size_t)n * sizeof *tmp);
+    int kind = 0;
+    for (int64_t i = 0; i < n; i++) {
+        Box *b = list_at(t, i);
+        int k = (b->tag == TAG_INT || b->tag == TAG_FLOAT) ? 1 : b->tag == TAG_STR ? 2 : 0;
+        if (!k) panic(line, "sort() cannot compare %s values", tag_name(b->tag));
+        if (kind && kind != k) panic(line, "sort() cannot compare numbers with strings");
+        kind = k;
+        a[i] = b;
+    }
+    for (int64_t w = 1; w < n; w *= 2) {
+        for (int64_t lo = 0; lo < n; lo += 2 * w) {
+            int64_t mid = lo + w < n ? lo + w : n;
+            int64_t hi = lo + 2 * w < n ? lo + 2 * w : n;
+            int64_t i = lo, j = mid, k = lo;
+            while (i < mid && j < hi) tmp[k++] = sort_le(a[i], a[j]) ? a[i++] : a[j++];
+            while (i < mid) tmp[k++] = a[i++];
+            while (j < hi)  tmp[k++] = a[j++];
+        }
+        Box **sw = a; a = tmp; tmp = sw;
+    }
+    for (int64_t i = 0; i < n; i++) list_put(t, i, a[i]);
+    return t;
+}
+
+/* shallow copy of every entry, in insertion order */
+void *rt_tbl_copy(void *tp, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    Table *r = rt_table_new();
+    for (int64_t i = 0; i < t->used; i++)
+        if (t->e[i].key) tset(r, t->e[i].key, t->e[i].val);
     return r;
 }

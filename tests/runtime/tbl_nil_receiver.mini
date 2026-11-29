@@ -1,0 +1,4 @@
+main(): nil
+    t: table = nil
+    print(t == nil)
+    t.append(1)

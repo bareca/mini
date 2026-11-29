@@ -1,0 +1,43 @@
+/* recursion over tables is much nicer with slices and list methods */
+sum_list(xs): int
+    if len(xs) == 0
+        return 0
+    return int(xs[0]) + sum_list(xs[1:])
+
+double_all(xs)
+    if len(xs) == 0
+        return {}
+    return {int(xs[0]) * 2}.extend(double_all(xs[1:]))
+
+filter_lt(xs, pivot: int)
+    if len(xs) == 0
+        return {}
+    head: int = xs[0]
+    tail = filter_lt(xs[1:], pivot)
+    if head < pivot
+        return {head}.extend(tail)
+    return tail
+
+filter_ge(xs, pivot: int)
+    if len(xs) == 0
+        return {}
+    head: int = xs[0]
+    tail = filter_ge(xs[1:], pivot)
+    if head >= pivot
+        return {head}.extend(tail)
+    return tail
+
+qsort(xs)
+    if len(xs) <= 1
+        return xs
+    pivot: int = xs[0]
+    rest = xs[1:]
+    return qsort(filter_lt(rest, pivot)).append(pivot).extend(qsort(filter_ge(rest, pivot)))
+
+main(): nil
+    nums = {5, 3, 8, 1, 9, 2}
+    print(sum_list(nums), double_all(nums), qsort(nums))
+    print(nums.copy().sort(), nums.copy().sort().reverse(), nums)
+    stack = {}
+    stack.append("a").append("b").append("c")
+    print(stack.pop(), stack.pop(), stack, len(stack))

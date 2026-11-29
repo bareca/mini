@@ -1,0 +1,34 @@
+main(): nil
+    t = {5, 3, 8, 1}
+    print(t.copy().sort(), t, t.copy().sort().reverse())
+    t.append(9).append(7)
+    print(t, len(t))
+    print(t.pop())
+    print(t.pop(0))
+    print(t.pop(-2))
+    print(t)
+    t.insert(1, "x")
+    print(t)
+    t.insert(0, 0).insert(100, "end").insert(-1, "pre-end")
+    print(t)
+    print(t.index("x"), t.index(99), int(t.contains(8)), int(t.contains("zz")))
+    t.remove("x")
+    t.remove(0)
+    print(t)
+    t.extend({100, 200}).extend(t)
+    print(t)
+    d = {a = 1, b = 2}
+    e = d.copy()
+    e.c = 3
+    print(d, e, int(d.contains(2)), int(d.contains(3)))
+    words = "pear apple fig".split(" ")
+    print(words.copy().sort(), words, words.reverse())
+    nums = {3, 1.5, 2, 10, 2.5}
+    print(nums.sort(), {"b", "a", "B", "A"}.sort())
+    q = {}
+    print(q.sort(), q.reverse(), q.copy(), int(q.contains(1)), q.index(1))
+    q.append("only")
+    print(q.pop(), q, len(q))
+    big = {}
+    big.append(1)
+    print(big.extend(big).extend(big))

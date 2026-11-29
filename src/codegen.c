@@ -559,30 +559,41 @@ static Val gen_expr(Node *e)
         return v;
     }
     case N_SLICE: {
-        Val base = coerce(gen_expr(e->a), TY_STRING, e->line);
+        Val base = gen_expr(e->a);
         Val lo = e->b ? coerce(gen_expr(e->b), TY_INT, e->b->line) : mkval(TY_INT, "0");
         Val hi = e->c ? coerce(gen_expr(e->c), TY_INT, e->c->line) : mkval(TY_INT, "9223372036854775807");
-        v.t = TY_STRING;
-        rcall(v.s, P, "rt_str_slice", "%s %s, i64 %s, i64 %s", P, base.s, lo.s, hi.s);
+        if (base.t == TY_STRING) {
+            v.t = TY_STRING;
+            rcall(v.s, P, "rt_str_slice", "%s %s, i64 %s, i64 %s", P, base.s, lo.s, hi.s);
+        } else if (base.t == TY_TABLE) {
+            v.t = TY_TABLE;
+            rcall(v.s, P, "rt_tbl_slice", "%s %s, i64 %s, i64 %s, i32 %d", P, base.s, lo.s, hi.s, e->line);
+        } else {                                   /* any: string or table, decided at run time */
+            v.t = TY_ANY;
+            rcall(v.s, P, "rt_any_slice", "%s %s, i64 %s, i64 %s, i32 %d", P, base.s, lo.s, hi.s, e->line);
+        }
         return v;
     }
     case N_METHOD: {
-        const MethodInfo *m = &string_methods[e->ival];
-        Val recv = coerce(gen_expr(e->a), TY_STRING, e->line);
+        int is_tbl = e->flag == 1;
+        const MethodInfo *m = is_tbl ? &table_methods[e->ival] : &string_methods[e->ival];
+        Val recv = coerce(gen_expr(e->a), is_tbl ? TY_TABLE : TY_STRING, e->line);
         Val args[2];
-        int i = 0;
-        for (Node *a = e->list; a; a = a->next, i++)
-            args[i] = coerce(gen_expr(a), m->ptypes[i], a->line);
+        int nargs = 0;
+        for (Node *a = e->list; a; a = a->next, nargs++)
+            args[nargs] = coerce(gen_expr(a), m->ptypes[nargs], a->line);
 
         char fn[64], list[600];
-        snprintf(fn, sizeof fn, "rt_str_%s", m->name);
+        snprintf(fn, sizeof fn, "%s%s", is_tbl ? "rt_tbl_" : "rt_str_", m->name);
         snprintf(list, sizeof list, "%s %s", P, recv.s);
-        for (i = 0; i < m->nargs; i++) {
+        for (int i = 0; i < nargs; i++) {
             char one[400];
             snprintf(one, sizeof one, ", %s %.200s", llty(m->ptypes[i]), args[i].s);
             strncat(list, one, sizeof list - strlen(list) - 1);
         }
-        if (!strcmp(m->name, "split") || !strcmp(m->name, "join") || !strcmp(m->name, "repeat")) {
+        if (is_tbl && !strcmp(m->name, "pop") && nargs == 0)       /* pop() == pop(-1) */
+            strncat(list, ", i64 -1", sizeof list - strlen(list) - 1);
+        if (is_tbl || !strcmp(m->name, "split") || !strcmp(m->name, "join") || !strcmp(m->name, "repeat")) {
             char one[40];
             snprintf(one, sizeof one, ", i32 %d", e->line);
             strncat(list, one, sizeof list - strlen(list) - 1);
@@ -836,6 +847,13 @@ static const char *const runtime_decls[] = {
     "declare i32 @rt_str_startswith($P, $P)", "declare i32 @rt_str_endswith($P, $P)",
     "declare $P @rt_str_replace($P, $P, $P)", "declare $P @rt_str_split($P, $P, i32)",
     "declare $P @rt_str_join($P, $P, i32)", "declare $P @rt_str_repeat($P, i64, i32)",
+    /* table methods and slices */
+    "declare $P @rt_tbl_append($P, $P, i32)", "declare $P @rt_tbl_pop($P, i64, i32)",
+    "declare $P @rt_tbl_insert($P, i64, $P, i32)", "declare $P @rt_tbl_remove($P, $P, i32)",
+    "declare $P @rt_tbl_extend($P, $P, i32)", "declare i64 @rt_tbl_index($P, $P, i32)",
+    "declare i32 @rt_tbl_contains($P, $P, i32)", "declare $P @rt_tbl_reverse($P, i32)",
+    "declare $P @rt_tbl_sort($P, i32)", "declare $P @rt_tbl_copy($P, i32)",
+    "declare $P @rt_tbl_slice($P, i64, i64, i32)", "declare $P @rt_any_slice($P, i64, i64, i32)",
     NULL
 };
 

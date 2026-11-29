@@ -1,0 +1,3 @@
+main(): nil
+    t = {1}
+    t.append(nil)

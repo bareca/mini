@@ -1,0 +1,1 @@
+Runtime error (line 3): cannot slice int (only strings and tables)

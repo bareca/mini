@@ -292,19 +292,42 @@ static Type check_binary(Node *e)
 /* ------------------------------------------------------------- string methods */
 
 const MethodInfo string_methods[] = {
-    { "upper",      0, { TY_UNDEF,  TY_UNDEF  }, TY_STRING },
-    { "lower",      0, { TY_UNDEF,  TY_UNDEF  }, TY_STRING },
-    { "strip",      0, { TY_UNDEF,  TY_UNDEF  }, TY_STRING },
-    { "find",       1, { TY_STRING, TY_UNDEF  }, TY_INT    },
-    { "contains",   1, { TY_STRING, TY_UNDEF  }, TY_BOOL   },
-    { "startswith", 1, { TY_STRING, TY_UNDEF  }, TY_BOOL   },
-    { "endswith",   1, { TY_STRING, TY_UNDEF  }, TY_BOOL   },
-    { "replace",    2, { TY_STRING, TY_STRING }, TY_STRING },
-    { "split",      1, { TY_STRING, TY_UNDEF  }, TY_TABLE  },
-    { "join",       1, { TY_TABLE,  TY_UNDEF  }, TY_STRING },
-    { "repeat",     1, { TY_INT,    TY_UNDEF  }, TY_STRING },
+    { "upper",      0, 0, { TY_UNDEF,  TY_UNDEF  }, TY_STRING },
+    { "lower",      0, 0, { TY_UNDEF,  TY_UNDEF  }, TY_STRING },
+    { "strip",      0, 0, { TY_UNDEF,  TY_UNDEF  }, TY_STRING },
+    { "find",       1, 1, { TY_STRING, TY_UNDEF  }, TY_INT    },
+    { "contains",   1, 1, { TY_STRING, TY_UNDEF  }, TY_BOOL   },
+    { "startswith", 1, 1, { TY_STRING, TY_UNDEF  }, TY_BOOL   },
+    { "endswith",   1, 1, { TY_STRING, TY_UNDEF  }, TY_BOOL   },
+    { "replace",    2, 2, { TY_STRING, TY_STRING }, TY_STRING },
+    { "split",      1, 1, { TY_STRING, TY_UNDEF  }, TY_TABLE  },
+    { "join",       1, 1, { TY_TABLE,  TY_UNDEF  }, TY_STRING },
+    { "repeat",     1, 1, { TY_INT,    TY_UNDEF  }, TY_STRING },
 };
 const int n_string_methods = (int)(sizeof string_methods / sizeof string_methods[0]);
+
+/* Table methods work on the "list part" (keys 0, 1, 2, ... up to the first gap).
+ * Mutating methods return the table itself so that calls can be chained. */
+const MethodInfo table_methods[] = {
+    { "append",   1, 1, { TY_ANY,   TY_UNDEF }, TY_TABLE },
+    { "pop",      0, 1, { TY_INT,   TY_UNDEF }, TY_ANY   },
+    { "insert",   2, 2, { TY_INT,   TY_ANY   }, TY_TABLE },
+    { "remove",   1, 1, { TY_ANY,   TY_UNDEF }, TY_TABLE },
+    { "extend",   1, 1, { TY_TABLE, TY_UNDEF }, TY_TABLE },
+    { "index",    1, 1, { TY_ANY,   TY_UNDEF }, TY_INT   },
+    { "contains", 1, 1, { TY_ANY,   TY_UNDEF }, TY_BOOL  },
+    { "reverse",  0, 0, { TY_UNDEF, TY_UNDEF }, TY_TABLE },
+    { "sort",     0, 0, { TY_UNDEF, TY_UNDEF }, TY_TABLE },
+    { "copy",     0, 0, { TY_UNDEF, TY_UNDEF }, TY_TABLE },
+};
+const int n_table_methods = (int)(sizeof table_methods / sizeof table_methods[0]);
+
+static int find_method(const MethodInfo *tab, int n, const char *name)
+{
+    for (int k = 0; k < n; k++)
+        if (!strcmp(tab[k].name, name)) return k;
+    return -1;
+}
 
 static Type check_method(Node *e)
 {
@@ -315,23 +338,45 @@ static Type check_method(Node *e)
     int i = 0;
     for (Node *a = e->list; a; a = a->next) at[i++] = check_expr(a);
 
-    int idx = -1;
-    for (int k = 0; k < n_string_methods; k++)
-        if (!strcmp(string_methods[k].name, e->text)) idx = k;
+    int is = find_method(string_methods, n_string_methods, e->text);
+    int it = find_method(table_methods, n_table_methods, e->text);
+
+    /* decide which family the receiver selects */
+    int family = -1, idx = -1;                  /* family: 0 string, 1 table */
+    if (rt == TY_STRING) {
+        family = 0; idx = is;
+        if (idx < 0) serr(e->line, e->col, "Unknown string method '%s'", e->text);
+    } else if (rt == TY_TABLE) {
+        family = 1; idx = it;
+        if (idx < 0) serr(e->line, e->col, "Unknown table method '%s'", e->text);
+    } else if (rt == TY_ANY) {
+        if (is >= 0 && it >= 0) {
+            serr(e->line, e->col,
+                 "Method '%s' exists for both strings and tables: declare the receiver as string or table",
+                 e->text);
+        } else if (is >= 0) { family = 0; idx = is; }
+        else if (it >= 0)   { family = 1; idx = it; }
+        else serr(e->line, e->col, "Unknown method '%s'", e->text);
+    } else if (rt == TY_UNDEF) {
+        family = (is >= 0) ? 0 : 1; idx = (is >= 0) ? is : it;
+    } else {
+        serr(e->line, e->col, "Cannot call method '%s' on type %s (strings and tables only)",
+             e->text, type_name(rt));
+    }
 
     Type result = TY_UNDEF;
-    if (idx < 0) {
-        serr(e->line, e->col, "Unknown string method '%s'", e->text);
-    } else {
-        const MethodInfo *m = &string_methods[idx];
+    if (idx >= 0) {
+        const MethodInfo *m = family == 0 ? &string_methods[idx] : &table_methods[idx];
+        e->flag = family;
         e->ival = idx;
         result = m->ret;
-        if (rt != TY_STRING && rt != TY_ANY && rt != TY_UNDEF)
-            serr(e->line, e->col, "Cannot call method '%s' on type %s (string methods only)",
-                 e->text, type_name(rt));
-        if (n != m->nargs) {
-            serr(e->line, e->col, "Method '%s' expects %d argument%s, got %d",
-                 e->text, m->nargs, m->nargs == 1 ? "" : "s", n);
+        if (n < m->minargs || n > m->nargs) {
+            if (m->minargs == m->nargs)
+                serr(e->line, e->col, "Method '%s' expects %d argument%s, got %d",
+                     e->text, m->nargs, m->nargs == 1 ? "" : "s", n);
+            else
+                serr(e->line, e->col, "Method '%s' expects %d to %d arguments, got %d",
+                     e->text, m->minargs, m->nargs, n);
         } else {
             i = 0;
             for (Node *a = e->list; a; a = a->next, i++)
@@ -517,9 +562,7 @@ static Type check_expr(Node *e)
         Type bt = check_expr(e->a);
         Type lt = e->b ? check_expr(e->b) : TY_INT;
         Type ht = e->c ? check_expr(e->c) : TY_INT;
-        if (bt == TY_STRING || bt == TY_ANY) t = TY_STRING;
-        else if (bt == TY_TABLE)
-            serr(e->line, e->col, "Cannot slice a table (slicing works on strings)");
+        if (bt == TY_STRING || bt == TY_TABLE || bt == TY_ANY) t = bt;   /* any: decided at run time */
         else if (bt != TY_UNDEF)
             serr(e->line, e->col, "Operator '[:]' cannot be applied to type %s", type_name(bt));
         if (lt != TY_INT && lt != TY_ANY && lt != TY_UNDEF)
