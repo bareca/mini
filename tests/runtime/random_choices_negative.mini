@@ -1,0 +1,2 @@
+main(): nil
+    print(random.choices({1}, k=-1))

@@ -6,3 +6,4 @@
 *.s
 *.vsix
 node_modules/
+example_log.txt

@@ -1,0 +1,4 @@
+main(): nil
+    f: file = open("/tmp/mini_no_such_dir/x.txt", "r")
+    print(f == nil)
+    print(f.read())

@@ -79,7 +79,7 @@ static Node *binop(NodeKind k, int line, int col, Node *l, Node *r)
 
 %type <node> program top_items top_item global_decl func_def
 %type <node> params_opt params param ret_opt block stmts stmt simple_stmt
-%type <node> if_stmt else_part expr opt_expr call args_opt args table entries entry
+%type <node> if_stmt else_part expr opt_expr call args_opt args arg table entries entry
 
 %destructor { free($$); } <str>
 %destructor { ast_free($$); } <node>
@@ -260,8 +260,14 @@ args_opt
     ;
 
 args
+    : arg                               { $$ = $1; }
+    | args COMMA arg                    { $$ = list_append($1, $3); }
+    ;
+
+arg
     : expr                              { $$ = $1; }
-    | args COMMA expr                   { $$ = list_append($1, $3); }
+    | IDENT ASSIGN expr                 /* keyword argument: print("x", end="") */
+        { $$ = node_text(N_KWARG, @1.first_line, @1.first_column, $1); $$->a = $3; }
     ;
 
 table

@@ -28,7 +28,13 @@
       "include": "#declaration"
     },
     {
+      "include": "#kwarg"
+    },
+    {
       "include": "#keyword"
+    },
+    {
+      "include": "#module"
     },
     {
       "include": "#constant"
@@ -121,7 +127,7 @@
       }
     },
     "type-annotation": {
-      "match": "(:)\\s*\\b(int|float|string|bool|nil|table|any)\\b",
+      "match": "(:)\\s*\\b(int|float|string|bool|nil|table|any|file)\\b",
       "captures": {
         "1": {
           "name": "punctuation.separator.annotation.mini"
@@ -132,7 +138,7 @@
       }
     },
     "declaration": {
-      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\b(?=\\s*:\\s*(?:int|float|string|bool|nil|table|any)\\b)",
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\b(?=\\s*:\\s*(?:int|float|string|bool|nil|table|any|file)\\b)",
       "name": "variable.other.declaration.mini"
     },
     "keyword": {
@@ -152,7 +158,7 @@
       "name": "constant.language.mini"
     },
     "builtin-call": {
-      "match": "\\b(print|input|len|keys|type|format|ord|chr|int|float|string)\\b(?=\\s*\\()",
+      "match": "\\b(print|input|len|keys|type|format|ord|chr|open|int|float|string)\\b(?=\\s*\\()",
       "name": "support.function.builtin.mini"
     },
     "function-call": {
@@ -160,7 +166,7 @@
       "name": "entity.name.function.call.mini"
     },
     "type": {
-      "match": "\\b(int|float|string|bool|table|any)\\b",
+      "match": "\\b(int|float|string|bool|table|any|file)\\b",
       "name": "storage.type.mini"
     },
     "property": {
@@ -282,6 +288,14 @@
           "name": "entity.name.function.method.mini"
         }
       }
+    },
+    "kwarg": {
+      "match": "(?<=\\(|,|, )\\b(end|sep|k)\\b(?=\\s*=(?!=))",
+      "name": "variable.parameter.keyword.mini"
+    },
+    "module": {
+      "match": "\\b(random|time)\\b(?=\\s*\\.)",
+      "name": "support.class.module.mini"
     }
   }
 }

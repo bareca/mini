@@ -1,0 +1,42 @@
+write_numbers(f: file, i: int, n: int): nil
+    if i > n
+        return f.close()
+    f.write(f"{i} squared is {i * i}\n")
+    return write_numbers(f, i + 1, n)
+
+read_all(f: file, acc: string): string
+    line: string = f.readline()
+    if line == ""
+        return acc
+    return read_all(f, acc + line.upper())
+
+main(): nil
+    path: string = "/tmp/mini_test_files.txt"
+    f: file = open(path, "w")
+    print(f.write("first line\n"), f.write(f"second line {1 + 1}\n"))
+    f.close()
+    a: file = open(path, "a")
+    a.write("appended\n")
+    a.close()
+    r: file = open(path, "r")
+    print(r.readline(), end="")
+    print(r.read(), end="")
+    print("[" + r.readline() + "][" + r.read() + "]")
+    r.close()
+    r2: file = open(path)                      /* mode defaults to "r" */
+    lines = r2.readlines()
+    r2.close()
+    print(len(lines), lines)
+    w: file = open(path, "w")                  /* "w" truncates */
+    write_numbers(w, 1, 5)
+    r3: file = open(path, "r")
+    print(read_all(r3, ""), end="")
+    r3.close()
+    missing: file = open("/tmp/mini_no_such_dir/nope.txt", "r")
+    print(missing == nil, f == nil, type(f), type(missing))
+    print(f)
+    holder = {handle = open(path, "r")}
+    h: file = holder.handle
+    print(h.readline(), end="")
+    h.close()
+    print(h)

@@ -1,0 +1,20 @@
+/* append timestamped lines to a log file, then read it back */
+log_line(path: string, text: string): nil
+    f: file = open(path, "a")
+    t = time.now()
+    f.write(f"[{t.year}-{t.month:02d}-{t.day:02d} {t.hour:02d}:{t.minute:02d}:{t.second:02d}] {text}\n")
+    f.close()
+
+show(path: string): nil
+    f: file = open(path)
+    if f == nil
+        print("no log yet")
+        return
+    print(f.read(), end="")
+    f.close()
+
+main(): nil
+    path: string = "example_log.txt"
+    log_line(path, "program started")
+    log_line(path, "did some work")
+    show(path)

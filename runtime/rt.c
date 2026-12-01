@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <unistd.h>
+#include <time.h>
 #ifdef __linux__
 #include <sys/resource.h>
 #endif
@@ -35,7 +36,7 @@
 
 /* ------------------------------------------------------------------ basics */
 
-enum { TAG_NIL, TAG_BOOL, TAG_INT, TAG_FLOAT, TAG_STR, TAG_TABLE };
+enum { TAG_NIL, TAG_BOOL, TAG_INT, TAG_FLOAT, TAG_STR, TAG_TABLE, TAG_FILE };
 
 typedef struct Box {
     int64_t tag;
@@ -58,7 +59,7 @@ static const char *tag_name(int64_t t)
     switch (t) {
     case TAG_NIL: return "nil";    case TAG_BOOL: return "bool";
     case TAG_INT: return "int";    case TAG_FLOAT: return "float";
-    case TAG_STR: return "string"; default: return "table";
+    case TAG_STR: return "string"; case TAG_FILE: return "file"; default: return "table";
     }
 }
 
@@ -473,6 +474,7 @@ static int is_ident(const char *s)
 }
 
 static void fmt_box(SBuf *sb, const Box *b, int top, int depth);
+static void fmt_file(SBuf *sb, const void *f);
 
 static void fmt_quoted(SBuf *sb, const char *s)
 {
@@ -522,6 +524,7 @@ static void fmt_box(SBuf *sb, const Box *b, int top, int depth)
     case TAG_INT:   snprintf(tmp, sizeof tmp, "%lld", (long long)b->u.i); sb_str(sb, tmp); break;
     case TAG_FLOAT: fmt_float(tmp, sizeof tmp, b->u.f); sb_str(sb, tmp); break;
     case TAG_STR:   if (top) sb_str(sb, b->u.p); else fmt_quoted(sb, b->u.p); break;
+    case TAG_FILE:  fmt_file(sb, b->u.p); break;
     default:        fmt_table(sb, b->u.p, depth); break;
     }
 }
@@ -1149,4 +1152,291 @@ void *rt_tbl_copy(void *tp, int32_t line)
     for (int64_t i = 0; i < t->used; i++)
         if (t->e[i].key) tset(r, t->e[i].key, t->e[i].val);
     return r;
+}
+
+
+/* =================================================================== files */
+
+typedef struct {
+    FILE *fp;
+    char *path;
+    int mode;                     /* 0 read, 1 write, 2 append */
+    int closed;
+} File;
+
+static void fmt_file(SBuf *sb, const void *fp)
+{
+    const File *f = fp;
+    sb_str(sb, f->closed ? "<closed file " : "<file ");
+    sb_str(sb, f->path);
+    sb_str(sb, f->mode == 0 ? " (r)>" : f->mode == 1 ? " (w)>" : " (a)>");
+}
+
+void *rt_box_file(void *f)
+{
+    if (!f) return &nil_box;                          /* a null handle is nil */
+    Box *b = xalloc(sizeof *b); b->tag = TAG_FILE; b->u.p = f; return b;
+}
+void *rt_unbox_file(void *p, int32_t line)
+{
+    Box *b = p;
+    if (b->tag == TAG_NIL) return NULL;
+    if (b->tag != TAG_FILE) type_error(line, "file", b);
+    return b->u.p;
+}
+
+#ifdef USE_GC
+static void file_finalizer(void *obj, void *client)
+{
+    File *f = obj;
+    (void)client;
+    if (!f->closed && f->fp) { fclose(f->fp); f->closed = 1; }
+}
+#endif
+
+/* open(path, "r" | "w" | "a"): returns nil when the file cannot be opened */
+void *rt_open(char *path, char *mode, int32_t line)
+{
+    int m;
+    if (!strcmp(mode, "r")) m = 0;
+    else if (!strcmp(mode, "w")) m = 1;
+    else if (!strcmp(mode, "a")) m = 2;
+    else panic(line, "open(): invalid mode \"%s\" (use \"r\", \"w\" or \"a\")", mode);
+    FILE *fp = fopen(path, mode);
+    if (!fp) return NULL;
+    File *f = xalloc(sizeof *f);
+    f->fp = fp;
+    f->path = dup_range(path, strlen(path));
+    f->mode = m;
+#ifdef USE_GC
+    GC_REGISTER_FINALIZER(f, file_finalizer, NULL, NULL, NULL);
+#endif
+    return f;
+}
+
+static File *need_file(void *fp, int32_t line, int reading, const char *what)
+{
+    File *f = fp;
+    if (!f) panic(line, "%s: the file is nil (did open() fail?)", what);
+    if (f->closed) panic(line, "%s: I/O operation on a closed file", what);
+    if (reading && f->mode != 0) panic(line, "%s: the file is not open for reading", what);
+    if (!reading && f->mode == 0) panic(line, "%s: the file is not open for writing", what);
+    return f;
+}
+
+char *rt_file_read(void *fp, int32_t line)
+{
+    File *f = need_file(fp, line, 1, "read()");
+    SBuf sb = {0};
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f->fp)) > 0) sb_add(&sb, buf, n);
+    return sb.p ? sb.p : new_string(0);
+}
+
+/* one line including its "\n"; "" at end of file */
+char *rt_file_readline(void *fp, int32_t line)
+{
+    File *f = need_file(fp, line, 1, "readline()");
+    char *buf = NULL;
+    size_t cap = 0;
+    ssize_t n = getline(&buf, &cap, f->fp);
+    if (n < 0) { free(buf); return new_string(0); }
+    char *r = dup_range(buf, (size_t)n);
+    free(buf);
+    return r;
+}
+
+void *rt_file_readlines(void *fp, int32_t line)
+{
+    File *f = need_file(fp, line, 1, "readlines()");
+    Table *t = rt_table_new();
+    int64_t k = 0;
+    char *buf = NULL;
+    size_t cap = 0;
+    ssize_t n;
+    while ((n = getline(&buf, &cap, f->fp)) >= 0)
+        rt_table_set_i(t, k++, rt_box_str(dup_range(buf, (size_t)n)));
+    free(buf);
+    return t;
+}
+
+int64_t rt_file_write(void *fp, char *s, int32_t line)
+{
+    File *f = need_file(fp, line, 0, "write()");
+    size_t n = strlen(s);
+    if (n && fwrite(s, 1, n, f->fp) != n) panic(line, "write(): could not write to \"%s\"", f->path);
+    return (int64_t)n;
+}
+
+int64_t rt_file_close(void *fp, int32_t line)
+{
+    File *f = fp;
+    if (!f) panic(line, "close(): the file is nil (did open() fail?)");
+    if (!f->closed) { fclose(f->fp); f->closed = 1; }
+    return 0;
+}
+
+/* ================================================================ random */
+
+/* xoshiro256** seeded through splitmix64: the same seed gives the same
+ * numbers on every machine (they differ from Python's, which uses another generator). */
+static uint64_t rng_state[4];
+static int rng_ready;
+
+static uint64_t splitmix64(uint64_t *x)
+{
+    uint64_t z = (*x += 0x9e3779b97f4a7c15ULL);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+static void rng_seed(uint64_t seed)
+{
+    for (int i = 0; i < 4; i++) rng_state[i] = splitmix64(&seed);
+    rng_ready = 1;
+}
+
+static uint64_t rotl64(uint64_t x, int k) { return (x << k) | (x >> (64 - k)); }
+
+static uint64_t rng_next(void)
+{
+    if (!rng_ready) {                                   /* unseeded: use the clock and the pid */
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        rng_seed((uint64_t)ts.tv_sec * 1000000007ULL ^ (uint64_t)ts.tv_nsec ^ ((uint64_t)getpid() << 32));
+    }
+    uint64_t *s = rng_state;
+    uint64_t result = rotl64(s[1] * 5, 7) * 9;
+    uint64_t t = s[1] << 17;
+    s[2] ^= s[0]; s[3] ^= s[1]; s[1] ^= s[2]; s[0] ^= s[3];
+    s[2] ^= t;
+    s[3] = rotl64(s[3], 45);
+    return result;
+}
+
+/* uniform in [0, n), n > 0, without modulo bias */
+static uint64_t rng_below(uint64_t n)
+{
+    uint64_t threshold = (0 - n) % n;
+    for (;;) {
+        uint64_t r = rng_next();
+        if (r >= threshold) return r % n;
+    }
+}
+
+int64_t rt_random_seed(int64_t seed, int32_t line)
+{
+    (void)line;
+    rng_seed((uint64_t)seed);
+    return 0;
+}
+
+double rt_random_random(int32_t line)
+{
+    (void)line;
+    return (double)(rng_next() >> 11) * (1.0 / 9007199254740992.0);      /* [0, 1) */
+}
+
+int64_t rt_random_randint(int64_t a, int64_t b, int32_t line)
+{
+    if (a > b) panic(line, "random.randint(): empty range (%lld > %lld)", (long long)a, (long long)b);
+    uint64_t range = (uint64_t)b - (uint64_t)a + 1;
+    if (range == 0) return (int64_t)rng_next();                          /* the whole int64 range */
+    return (int64_t)((uint64_t)a + rng_below(range));
+}
+
+void *rt_random_choice(void *tp, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t);
+    if (n == 0) panic(line, "random.choice(): the table is empty");
+    return list_at(t, (int64_t)rng_below((uint64_t)n));
+}
+
+void *rt_random_choices(void *tp, int64_t k, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t);
+    if (k < 0) panic(line, "random.choices(): k must not be negative");
+    if (k > 0 && n == 0) panic(line, "random.choices(): the table is empty");
+    if (k > 100000000) panic(line, "random.choices(): k is too large");
+    Table *r = rt_table_new();
+    for (int64_t i = 0; i < k; i++) list_put(r, i, list_at(t, (int64_t)rng_below((uint64_t)n)));
+    return r;
+}
+
+/* in-place Fisher-Yates shuffle of the list part; returns the table */
+void *rt_random_shuffle(void *tp, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t);
+    for (int64_t i = n - 1; i > 0; i--) {
+        int64_t j = (int64_t)rng_below((uint64_t)i + 1);
+        Box *a = list_at(t, i), *b = list_at(t, j);
+        list_put(t, i, b);
+        list_put(t, j, a);
+    }
+    return t;
+}
+
+/* ================================================================== time */
+
+static double now_seconds(clockid_t id)
+{
+    struct timespec ts;
+    clock_gettime(id, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+double rt_time_time(int32_t line)      { (void)line; return now_seconds(CLOCK_REALTIME); }
+double rt_time_monotonic(int32_t line) { (void)line; return now_seconds(CLOCK_MONOTONIC); }
+
+int64_t rt_time_sleep(double seconds, int32_t line)
+{
+    if (!(seconds >= 0)) panic(line, "time.sleep(): the duration must be a non-negative number");
+    fflush(stdout);
+    struct timespec ts, rem;
+    ts.tv_sec = (time_t)seconds;
+    ts.tv_nsec = (long)((seconds - (double)ts.tv_sec) * 1e9);
+    while (nanosleep(&ts, &rem) != 0 && errno == EINTR) ts = rem;
+    return 0;
+}
+
+static struct tm local_tm(double ts, int32_t line)
+{
+    time_t t = ts != ts ? time(NULL) : (time_t)ts;          /* NaN means "now" */
+    struct tm tmv;
+    if (!localtime_r(&t, &tmv)) panic(line, "time: timestamp out of range");
+    return tmv;
+}
+
+/* {year, month, day, hour, minute, second, weekday (0 = Monday), yearday (1-366)} */
+void *rt_time_now(double ts, int32_t line)
+{
+    struct tm tmv = local_tm(ts, line);
+    Table *t = rt_table_new();
+    rt_table_set_s(t, "year",    rt_box_int(tmv.tm_year + 1900));
+    rt_table_set_s(t, "month",   rt_box_int(tmv.tm_mon + 1));
+    rt_table_set_s(t, "day",     rt_box_int(tmv.tm_mday));
+    rt_table_set_s(t, "hour",    rt_box_int(tmv.tm_hour));
+    rt_table_set_s(t, "minute",  rt_box_int(tmv.tm_min));
+    rt_table_set_s(t, "second",  rt_box_int(tmv.tm_sec));
+    rt_table_set_s(t, "weekday", rt_box_int((tmv.tm_wday + 6) % 7));
+    rt_table_set_s(t, "yearday", rt_box_int(tmv.tm_yday + 1));
+    return t;
+}
+
+char *rt_time_strftime(char *fmt, double ts, int32_t line)
+{
+    struct tm tmv = local_tm(ts, line);
+    size_t size = 128;
+    for (;;) {
+        char *buf = xalloc_atomic(size);
+        size_t n = strftime(buf, size, fmt, &tmv);
+        if (n > 0 || fmt[0] == '\0') { buf[n] = '\0'; return buf; }
+        if (size > 65536) return new_string(0);
+        size *= 4;
+    }
 }

@@ -1,0 +1,14 @@
+main(): nil
+    print("a", end="")
+    print("b", end="-")
+    print("c")
+    print("x", "y", "z", sep=", ")
+    print(1, 2, 3, sep="", end="!\n")
+    print(end="no newline then ")
+    print()
+    print("only end", end=" <<<\n")
+    e: string = "|"
+    print(f"{1 + 1}", "q", sep=e, end=e + "\n")
+    print("tab", "separated", 3.5, true, nil, sep="\t")
+    print("loop-free progress: ", end="")
+    print("1 ", "2 ", "3", sep="", end="\n")

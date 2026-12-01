@@ -1,0 +1,30 @@
+Line 5, column 16: print() has no keyword argument 'foo' (use sep= or end=)
+Line 6, column 20: Incompatible type int for keyword argument 'end' (expected string)
+Line 6, column 31: Keyword argument 'sep' given twice
+Line 7, column 20: Positional argument follows keyword argument
+Line 8, column 16: Function 'len' does not take keyword arguments
+Line 9, column 13: Methods do not take keyword arguments
+Line 10, column 12: Module 'random' has no function 'nope'
+Line 11, column 12: random.randint() expects 2 arguments, got 1
+Line 12, column 20: Incompatible type string in argument 1 of random.randint() (expected int)
+Line 13, column 28: Positional argument follows keyword argument
+Line 14, column 26: random.choices(): 'k' was already given positionally
+Line 15, column 23: random.choices() has no keyword argument 'j'
+Line 16, column 20: random.seed() has no keyword argument 'k'
+Line 17, column 9: Module 'random' cannot be used as a value: call one of its functions, e.g. random.random()
+Line 18, column 16: Incompatible type string in argument 1 of time.sleep() (expected float)
+Line 19, column 10: time.now() expects 0 to 1 arguments, got 2
+Line 20, column 5: Cannot assign to predeclared name 'random'
+Line 21, column 13: Incompatible type int in argument 1 of method 'write' (expected string)
+Line 22, column 7: Method 'read' expects 0 arguments, got 1
+Line 23, column 7: Unknown file method 'nope'
+Line 24, column 14: Incompatible type file in declaration of 'n' (expected int)
+Line 25, column 13: Operator '+' cannot be applied to types file, int
+Line 25, column 20: Operator '==' cannot be applied to types file, int
+Line 25, column 27: Operator '[]' cannot be applied to type file
+Line 25, column 34: Operator '.' cannot be applied to type file
+Line 26, column 10: Incompatible type int in argument 1 of call to 'open' (expected string)
+Line 27, column 5: Function 'open' expects 1 to 2 arguments, got 3
+Line 28, column 7: Unknown string method 'read'
+Line 31, column 10: Method 'contains' exists for several types: declare the receiver's type (string or table) first
+Line 32, column 5: Function 'open' expects 1 to 2 arguments, got 0

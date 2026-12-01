@@ -173,6 +173,7 @@ static Val box(Val v)
                     rcall(r.s, P, "rt_box_bool",  "i32 %s", z); break;
     case TY_STRING: rcall(r.s, P, "rt_box_str",   "%s %s", P, v.s); break;
     case TY_TABLE:  rcall(r.s, P, "rt_box_table", "%s %s", P, v.s); break;
+    case TY_FILE:   rcall(r.s, P, "rt_box_file",  "%s %s", P, v.s); break;
     case TY_NIL:    rcall(r.s, P, "rt_box_nil",   ""); break;
     default:        return v;                      /* already any */
     }
@@ -193,7 +194,7 @@ static Val coerce(Val v, Type to, int line)
     if (v.t == to || to == TY_UNDEF) return v;
     Val r; r.t = to;
     char t[40];
-    if (v.t == TY_NIL && to == TY_TABLE) return mkval(TY_TABLE, "null");
+    if (v.t == TY_NIL && (to == TY_TABLE || to == TY_FILE)) return mkval(to, "null");
     if (to == TY_FLOAT && v.t == TY_INT) {
         newtmp(r.s); I("%s = sitofp i64 %s to double", r.s, v.s);
         return r;
@@ -204,6 +205,7 @@ static Val coerce(Val v, Type to, int line)
         case TY_FLOAT:  rcall(r.s, "double", "rt_unbox_float", "%s %s, i32 %d", P, v.s, line); break;
         case TY_STRING: rcall(r.s, P,        "rt_unbox_str",   "%s %s, i32 %d", P, v.s, line); break;
         case TY_TABLE:  rcall(r.s, P,        "rt_unbox_table", "%s %s, i32 %d", P, v.s, line); break;
+        case TY_FILE:   rcall(r.s, P,        "rt_unbox_file",  "%s %s, i32 %d", P, v.s, line); break;
         case TY_NIL:    rcall(r.s, "i64",    "rt_unbox_nil",   "%s %s, i32 %d", P, v.s, line); break;
         case TY_BOOL:   rcall(t, "i32", "rt_unbox_bool", "%s %s, i32 %d", P, v.s, line);
                         newtmp(r.s); I("%s = icmp ne i32 %s, 0", r.s, t); break;
@@ -355,7 +357,8 @@ static Val gen_compare(Node *e)
     case TY_INT:   I("%s = icmp %s i64 %s, %s", v.s, ipred, l.s, r.s); break;
     case TY_FLOAT: I("%s = fcmp %s double %s, %s", v.s, fpred, l.s, r.s); break;
     case TY_BOOL:  I("%s = icmp %s i1 %s, %s", v.s, ipred, l.s, r.s); break;
-    case TY_TABLE: I("%s = icmp %s %s %s, %s", v.s, ipred, P, l.s, r.s); break;
+    case TY_TABLE:
+    case TY_FILE:  I("%s = icmp %s %s %s, %s", v.s, ipred, P, l.s, r.s); break;
     case TY_STRING: {
         char c[40];
         newtmp(c);
@@ -375,12 +378,24 @@ static Val gen_builtin(Node *e)
     switch (s->builtin) {
     case BI_PRINT: {
         int n = 0;
-        for (Node *a = e->list; a; a = a->next) n++;
+        Node *sepn = NULL, *endn = NULL;
+        for (Node *a = e->list; a; a = a->next) {
+            if (a->kind != N_KWARG) n++;
+            else if (a->flag == 1) sepn = a;
+            else if (a->flag == 2) endn = a;
+        }
         Val *vs = calloc((size_t)(n ? n : 1), sizeof *vs);
         int i = 0;
-        for (Node *a = e->list; a; a = a->next) vs[i++] = gen_expr(a);
+        for (Node *a = e->list; a; a = a->next)
+            if (a->kind != N_KWARG) vs[i++] = gen_expr(a);
+        Val sepv, endv;
+        if (sepn) sepv = coerce(gen_expr(sepn->a), TY_STRING, sepn->line);
+        if (endn) endv = coerce(gen_expr(endn->a), TY_STRING, endn->line);
         for (i = 0; i < n; i++) {
-            if (i) rcall_void("rt_print_space", "");
+            if (i) {
+                if (sepn) rcall_void("rt_print_str", "%s %s", P, sepv.s);
+                else rcall_void("rt_print_space", "");
+            }
             Val v = vs[i];
             char z[40];
             switch (v.t) {
@@ -391,12 +406,23 @@ static Val gen_builtin(Node *e)
             case TY_STRING: rcall_void("rt_print_str",   "%s %s", P, v.s); break;
             case TY_TABLE:  rcall_void("rt_print_table", "%s %s", P, v.s); break;
             case TY_NIL:    rcall_void("rt_print_nil",   ""); break;
-            default:        rcall_void("rt_print_any",   "%s %s", P, v.s); break;
+            default: {                                   /* any, file: print the boxed value */
+                Val bx = box(v);
+                rcall_void("rt_print_any", "%s %s", P, bx.s);
+            }
             }
         }
-        rcall_void("rt_print_nl", "");
+        if (endn) rcall_void("rt_print_str", "%s %s", P, endv.s);
+        else rcall_void("rt_print_nl", "");
         free(vs);
         return mkval(TY_NIL, "0");
+    }
+    case BI_OPEN: {
+        Val path = coerce(gen_expr(e->list), TY_STRING, e->line);
+        Val mode = e->list->next ? coerce(gen_expr(e->list->next), TY_STRING, e->line) : str_const("r");
+        r.t = TY_FILE;
+        rcall(r.s, P, "rt_open", "%s %s, %s %s, i32 %d", P, path.s, P, mode.s, e->line);
+        return r;
     }
     case BI_INPUT: {
         r.t = TY_STRING;
@@ -575,25 +601,59 @@ static Val gen_expr(Node *e)
         return v;
     }
     case N_METHOD: {
-        int is_tbl = e->flag == 1;
-        const MethodInfo *m = is_tbl ? &table_methods[e->ival] : &string_methods[e->ival];
-        Val recv = coerce(gen_expr(e->a), is_tbl ? TY_TABLE : TY_STRING, e->line);
+        if (e->flag == 3) {                                   /* module function: random.randint(1, 6) */
+            const ModuleFn *f = &module_fns[e->ival];
+            Val args[2];
+            int have[2] = { 0, 0 }, pi = 0;
+            for (Node *a = e->list; a; a = a->next) {
+                if (a->kind == N_KWARG) {
+                    int slot = a->flag - 1;
+                    args[slot] = coerce(gen_expr(a->a), f->ptypes[slot], a->a->line);
+                    have[slot] = 1;
+                } else {
+                    args[pi] = coerce(gen_expr(a), f->ptypes[pi], a->line);
+                    have[pi] = 1;
+                    pi++;
+                }
+            }
+            char fn[64], list[600] = "";
+            snprintf(fn, sizeof fn, "rt_%s_%s", f->module, f->name);
+            for (int i = 0; i < f->nargs; i++) {
+                const char *val = have[i] ? args[i].s
+                                : f->ptypes[i] == TY_INT ? "1"                 /* choices(t) means k = 1 */
+                                : "0x7FF8000000000000";                       /* NaN = "now" */
+                char one[400];
+                snprintf(one, sizeof one, "%s%s %.200s", i ? ", " : "", llty(f->ptypes[i]), val);
+                strncat(list, one, sizeof list - strlen(list) - 1);
+            }
+            char one[40];
+            snprintf(one, sizeof one, "%si32 %d", f->nargs ? ", " : "", e->line);
+            strncat(list, one, sizeof list - strlen(list) - 1);
+            v.t = f->ret;
+            rcall(v.s, llty(f->ret), fn, "%s", list);
+            return v;
+        }
+
+        int fam = e->flag;                                    /* 0 string, 1 table, 2 file */
+        const MethodInfo *m = (fam == 0 ? string_methods : fam == 1 ? table_methods : file_methods) + e->ival;
+        Type rtype = fam == 0 ? TY_STRING : fam == 1 ? TY_TABLE : TY_FILE;
+        Val recv = coerce(gen_expr(e->a), rtype, e->line);
         Val args[2];
         int nargs = 0;
         for (Node *a = e->list; a; a = a->next, nargs++)
             args[nargs] = coerce(gen_expr(a), m->ptypes[nargs], a->line);
 
         char fn[64], list[600];
-        snprintf(fn, sizeof fn, "%s%s", is_tbl ? "rt_tbl_" : "rt_str_", m->name);
+        snprintf(fn, sizeof fn, "%s%s", fam == 0 ? "rt_str_" : fam == 1 ? "rt_tbl_" : "rt_file_", m->name);
         snprintf(list, sizeof list, "%s %s", P, recv.s);
         for (int i = 0; i < nargs; i++) {
             char one[400];
             snprintf(one, sizeof one, ", %s %.200s", llty(m->ptypes[i]), args[i].s);
             strncat(list, one, sizeof list - strlen(list) - 1);
         }
-        if (is_tbl && !strcmp(m->name, "pop") && nargs == 0)       /* pop() == pop(-1) */
+        if (fam == 1 && !strcmp(m->name, "pop") && nargs == 0)       /* pop() == pop(-1) */
             strncat(list, ", i64 -1", sizeof list - strlen(list) - 1);
-        if (is_tbl || !strcmp(m->name, "split") || !strcmp(m->name, "join") || !strcmp(m->name, "repeat")) {
+        if (fam != 0 || !strcmp(m->name, "split") || !strcmp(m->name, "join") || !strcmp(m->name, "repeat")) {
             char one[40];
             snprintf(one, sizeof one, ", i32 %d", e->line);
             strncat(list, one, sizeof list - strlen(list) - 1);
@@ -605,7 +665,7 @@ static Val gen_expr(Node *e)
             newtmp(v.s);
             I("%s = icmp ne i32 %s, 0", v.s, c);
         } else {
-            rcall(v.s, m->ret == TY_INT ? "i64" : P, fn, "%s", list);
+            rcall(v.s, llty(m->ret), fn, "%s", list);
         }
         return v;
     }
@@ -854,6 +914,18 @@ static const char *const runtime_decls[] = {
     "declare i32 @rt_tbl_contains($P, $P, i32)", "declare $P @rt_tbl_reverse($P, i32)",
     "declare $P @rt_tbl_sort($P, i32)", "declare $P @rt_tbl_copy($P, i32)",
     "declare $P @rt_tbl_slice($P, i64, i64, i32)", "declare $P @rt_any_slice($P, i64, i64, i32)",
+    /* files */
+    "declare $P @rt_box_file($P)", "declare $P @rt_unbox_file($P, i32)", "declare $P @rt_open($P, $P, i32)",
+    "declare $P @rt_file_read($P, i32)", "declare $P @rt_file_readline($P, i32)",
+    "declare $P @rt_file_readlines($P, i32)", "declare i64 @rt_file_write($P, $P, i32)",
+    "declare i64 @rt_file_close($P, i32)",
+    /* modules: random, time */
+    "declare i64 @rt_random_seed(i64, i32)", "declare double @rt_random_random(i32)",
+    "declare i64 @rt_random_randint(i64, i64, i32)", "declare $P @rt_random_choice($P, i32)",
+    "declare $P @rt_random_choices($P, i64, i32)", "declare $P @rt_random_shuffle($P, i32)",
+    "declare double @rt_time_time(i32)", "declare double @rt_time_monotonic(i32)",
+    "declare i64 @rt_time_sleep(double, i32)", "declare $P @rt_time_now(double, i32)",
+    "declare $P @rt_time_strftime($P, double, i32)",
     NULL
 };
 

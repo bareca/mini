@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Mini source file">
+  <defs>
+    <linearGradient id="page" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22305a"/>
+      <stop offset="1" stop-color="#0c1120"/>
+    </linearGradient>
+  </defs>
+  <!-- page with a folded corner -->
+  <path d="M60 14 H156 L214 72 V224 Q214 242 196 242 H60 Q42 242 42 224 V32 Q42 14 60 14 Z"
+        fill="url(#page)" stroke="#5b73b5" stroke-opacity="0.6" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M156 14 V54 Q156 72 174 72 H214 Z" fill="#33477f" stroke="#5b73b5" stroke-opacity="0.6" stroke-width="5" stroke-linejoin="round"/>
+  <!-- the same indented code lines as the logo -->
+  <rect x="80"  y="98"  width="72" height="19" rx="9.5" fill="#2dd4bf"/>
+  <rect x="102" y="128" width="68" height="19" rx="9.5" fill="#e6edf7"/>
+  <rect x="124" y="158" width="46" height="19" rx="9.5" fill="#e6edf7"/>
+  <rect x="102" y="188" width="54" height="19" rx="9.5" fill="#f59e0b"/>
+</svg>

@@ -9,7 +9,7 @@
  * checked at run time when it flows into a typed context.  TY_UNDEF is the
  * error pseudo-type used to avoid cascading diagnostics. */
 typedef enum {
-    TY_UNDEF, TY_INT, TY_FLOAT, TY_STRING, TY_BOOL, TY_NIL, TY_TABLE, TY_ANY
+    TY_UNDEF, TY_INT, TY_FLOAT, TY_STRING, TY_BOOL, TY_NIL, TY_TABLE, TY_ANY, TY_FILE
 } Type;
 
 typedef enum {
@@ -19,7 +19,7 @@ typedef enum {
     N_VARDECL, N_ASSIGN, N_IF, N_RETURN, N_EXPRSTMT, N_BLOCK,
     /* expressions */
     N_INT, N_FLOAT, N_STRING, N_TRUE, N_FALSE, N_NIL, N_IDENT,
-    N_CALL, N_INDEX, N_FIELD, N_SLICE, N_METHOD, N_TABLE, N_ENTRY,
+    N_CALL, N_INDEX, N_FIELD, N_SLICE, N_METHOD, N_TABLE, N_ENTRY, N_KWARG,
     N_OR, N_AND, N_NOT, N_EQ, N_NE, N_LT, N_LE, N_GT, N_GE,
     N_ADD, N_SUB, N_MUL, N_DIV, N_MOD, N_NEG
 } NodeKind;
@@ -41,6 +41,7 @@ struct Symbol;
  *  SLICE    a = base, b = start or NULL, c = end or NULL   (strings only)
  *  METHOD   a = receiver, text = method name, list = arguments  (string methods)
  *  TABLE    list = ENTRYs              ENTRY  a = key (NULL if positional), b = value
+ *  KWARG    text = keyword, a = value   (keyword arguments, after the positional ones: print("x", end=""))
  *  binary   a, b                       unary  a
  */
 typedef struct Node {

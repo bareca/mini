@@ -1,0 +1,34 @@
+main(): nil
+    f: file = open("x", "w")
+    s: string = "abc"
+    t = {1}
+    print("a", foo="x")
+    print("a", end=5, sep="", sep="")
+    print(end="x", "positional after")
+    len("abc", end="")
+    s.upper(x=1)
+    random.nope(1)
+    random.randint(1)
+    random.randint("a", 2)
+    random.choices(t, k=2, 3)
+    random.choices(t, 2, k=3)
+    random.choices(t, j=2)
+    random.seed(1, k=1)
+    x = random
+    time.sleep("a")
+    time.now(1, 2)
+    random = 5
+    f.write(5)
+    f.read(1)
+    f.nope()
+    n: int = f
+    print(f + 1, f == 5, f[0], f.x)
+    open(1)
+    open("a", "r", "x")
+    s.read()
+    anyv: any = f
+    anyv.write("x")
+    anyv.contains(1)
+    open()
+    ok: file = nil
+    ok2: file = anyv

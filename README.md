@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" width="120" alt="Mini logo: four indented lines of code">
+</p>
+
 <h1 align="center">Mini</h1>
 
 <p align="center">
@@ -30,6 +34,7 @@ main(): nil
 - **No loops.** Recursion does the work, and tail calls compile to jumps: 100 million iterations run in constant stack.
 - **Tables** (Lua-style) are the one data structure: lists, dictionaries, trees and graphs.
 - **Automatic garbage collection** (Boehm GC) and a 1 GiB stack for deep recursion.
+- **Batteries, but only a few:** f-strings, string and list methods, `open()` for files (`r`/`w`/`a`), `print(end=, sep=)`, and tiny `random` and `time` modules.
 - **A complete compiler written from scratch in C:** flex lexer with indentation handling, bison grammar (zero conflicts), semantic analysis with type annotation, LLVM IR code generation.
 - **Readable diagnostics** with line and column, for lexical, syntax, semantic and run-time errors.
 
@@ -62,7 +67,7 @@ sudo apt install build-essential flex bison clang libgc-dev
 # 2. get the sources, build, install the `mini` command into ~/.local/bin (no sudo)
 unzip mini-compiler.zip && cd mini
 make
-make test          # optional: 64 tests
+make test          # optional: 78 tests
 make install       # or: make install BIN_NAME=glmini   (choose the command name)
                    # or: sudo make install PREFIX=/usr/local   (all users)
 
@@ -87,17 +92,31 @@ If you unzipped on Windows and get `bad interpreter` / `^M` errors: `sed -i 's/\
 matching, auto-indent and 4-space indentation for `.mini` files (Mini rejects tabs).
 
 ```sh
-cd editors/vscode && npx @vscode/vsce package      # builds mini-lang-0.1.0.vsix
-code --install-extension mini-lang-0.1.0.vsix      # then reload VS Code
+cd editors/vscode && npx @vscode/vsce package      # builds mini-lang-0.3.0.vsix
+code --install-extension mini-lang-0.3.0.vsix      # then reload VS Code
 ```
 Without the extension, use *Ctrl+Shift+P → Convert Indentation to Spaces* when you hit the tab error.
+
+**File icon (see your logo on every `.mini` file):**
+
+```sh
+./editors/file-icons/install-linux.sh        # Linux (Nemo, Nautilus, Thunar, Dolphin...), per user, no sudo
+                                             # then restart the file manager:  nemo -q
+```
+```powershell
+powershell -ExecutionPolicy Bypass -File editors/file-icons/install-windows.ps1   # Windows Explorer, current user
+# from WSL: powershell.exe -ExecutionPolicy Bypass -File "$(wslpath -w editors/file-icons/install-windows.ps1)"
+```
+Both can be undone (`--uninstall` / `-Uninstall`). The VS Code extension also contributes the icon to the VS Code
+explorer; icon themes that define their own `.mini` icon win. The artwork lives in [`assets/`](assets/)
+(`logo.svg`, `mini-file.svg`, PNGs, `.ico` files and a 1280x640 `social-preview.png` for the GitHub repository card).
 
 ## Build, test, run from the source folder
 
 ```sh
 make                      # builds ./minic and build/rt.o
 ./mini run   prog.mini    # compile + run (without installing)
-make test                 # 64 tests (programs, run-time errors, diagnostics, snapshots)
+make test                 # 78 tests (programs, run-time errors, diagnostics, snapshots)
 ```
 
 The compiler itself (same options as your deiGo compiler):
@@ -117,8 +136,8 @@ If you use bare `llc`, run `opt -O2` first — tail-call elimination happens in 
 ## The language
 
 **Seven keywords:** `and or not if elif else return`.
-`int float string bool nil table any true false print input len keys type format ord chr` are *predeclared
-identifiers* (they cannot be redefined, but they are not keywords).
+`int float string bool nil table any file true false print input len keys type format ord chr open random time` are
+*predeclared identifiers* (they cannot be redefined, but they are not keywords).
 
 **Types:** `int` (64-bit), `float` (double), `string` (immutable, UTF-8 bytes), `nil`, `bool`, and `table`.
 Annotations are mandatory for the five scalar types and may be left out only for tables.
@@ -175,7 +194,7 @@ main(): nil                          /* nil = returns nothing              */
 * **Layout:** blocks are indented (spaces only; tabs in indentation are an error). Newlines inside `() [] {}` are ignored. No `:` after `if`/`else`; the colon only introduces a type.
 * **Control flow:** only `if / elif / else` and `return`. There are no loops — use recursion.
 * **Operators:** `or`, `and`, `not` (bool only, short-circuit) · `== != < <= > >=` · `+ - * / %` · unary `-` · `[]` and `.`
-* **Builtins:** `print(a, b, ...)` (space separated, newline at the end) · `input()` / `input(prompt)` → string ("" at EOF) · `len(string|table)` · `keys(table)` · casts `int(x) float(x) string(x)` · `type(x)` → `"int" "float" "string" "bool" "nil" "table"`.
+* **Builtins:** `print(a, b, ..., sep=" ", end="\n")` · `input()` / `input(prompt)` → string ("" at EOF) · `len(string|table)` · `keys(table)` · casts `int(x) float(x) string(x)` · `type(x)` → `"int" "float" "string" "bool" "nil" "table" "file"` · `open(path, mode)` (see below).
 
 ### Tables
 
@@ -233,6 +252,47 @@ main(): nil
     n: int = xs[0]                   /* checked when it flows back into a typed context */
 ```
 
+### Output, files and the standard modules
+
+```python
+print("loading", end="")                       /* no newline: end= and sep= work like Python's */
+print("a", "b", "c", sep=", ", end="!\n")       /* a, b, c! */
+
+f: file = open("notes.txt", "w")               /* modes: "r" read (default), "w" write, "a" append */
+f.write("first line\n")                        /* returns the number of bytes written */
+f.write(f"{1 + 1} lines\n")
+f.close()                                      /* close() flushes; closing twice is fine */
+
+r: file = open("notes.txt")
+print(r.readline(), end="")                    /* one line including its "\n"; "" at end of file */
+print(r.read())                                /* everything that is left */
+r.close()
+
+missing: file = open("no/such/file.txt")       /* open() returns nil when it fails, it does not stop the program */
+print(missing == nil)                          /* true */
+
+random.seed(42)                                /* same seed => same numbers on every machine */
+print(random.randint(1, 6), random.random())   /* inclusive range; float in [0, 1) */
+deck = {"A", "K", "Q", "J"}
+print(random.choice(deck), random.choices(deck, k=3), random.shuffle(deck.copy()))
+
+t = time.now()                                 /* {year, month, day, hour, minute, second, weekday, yearday} */
+print(f"{t.year}-{t.month:02d}-{t.day:02d}", time.strftime("%H:%M:%S"))
+start: float = time.monotonic()
+time.sleep(0.25)
+print(time.monotonic() - start)                /* about 0.25 */
+```
+
+* **Files** (`file` is a type, so you can write `f: file`, take `file` parameters and compare with `nil`):
+  `f.read()` · `f.readline()` · `f.readlines()` (a table of lines) · `f.write(s)` · `f.close()`.
+  Reading a write-only file, writing a read-only one, or using a closed or `nil` file stops with a clear run-time error.
+  Close files you write before reading them back; files still open when the program ends are flushed by the system.
+* **`random`:** `seed(n)` · `random()` · `randint(a, b)` · `choice(t)` · `choices(t, k=1)` (with replacement) · `shuffle(t)`
+  (in place, returns `t`). The generator is xoshiro256**, so the numbers are portable but are *not* the same as Python's.
+* **`time`:** `time()` (epoch seconds) · `monotonic()` · `sleep(seconds)` · `now()` / `now(timestamp)` (a table, weekday 0 = Monday) ·
+  `strftime(format)` / `strftime(format, timestamp)` (C `strftime` codes, local time; set `TZ` to change the zone).
+* `random` and `time` are modules, not values: `x = random` is an error.
+
 ### Conversions
 `int → float` happens implicitly; everything else needs `int()`, `float()` or `string()`.
 `/` on two ints is integer division (truncates toward zero); `%` follows C.
@@ -248,7 +308,9 @@ main(): nil
 6. **Scoping is per block**; a function's parameters and top-level locals share one scope.
 7. **Beyond `print`/`input`:** `len`, `keys`, `int`, `float`, `string`, `type`, `format`, `ord`, `chr`, plus string *methods*
    (so names like `find`, `split` or `join` are not reserved: only the builtin functions above are).
-8. The parser **stops at the first syntax error** (error recovery is unreliable with INDENT/DEDENT); lexical errors after it are still reported.
+8. **`file` is the one handle type.** Files need a resource type, so `file` joins `table` as a nullable reference; `open()` returns `nil`
+   on failure (like Lua) instead of raising an exception, and keyword arguments exist only for `print` (`end`, `sep`) and `random.choices` (`k`).
+9. The parser **stops at the first syntax error** (error recovery is unreliable with INDENT/DEDENT); lexical errors after it are still reported.
 
 ## How recursion is made practical
 * LLVM turns tail calls (`return f(...)`) into jumps at `-O1` and above: 100 million iterations run in constant stack.
@@ -262,7 +324,7 @@ main(): nil
 | 1. lexical analysis | `src/mini.l` — scanner + layout filter producing `NEWLINE/INDENT/DEDENT` |
 | 2. syntax analysis | `src/mini.y` (grammar, zero conflicts), `src/ast.c/.h` (AST, printer, free) |
 | 3. semantic analysis | `src/semantic.c/.h` — symbol tables, type checking, annotation, sorted diagnostics |
-| 4. code generation | `src/codegen.c/.h` — LLVM IR; `runtime/rt.c` — boxes, tables, strings, I/O, GC |
+| 4. code generation | `src/codegen.c/.h` — LLVM IR; `runtime/rt.c` — boxes, tables, strings, files, random, time, GC |
 | driver | `src/main.c`, `mini` (shell script), `Makefile`, `tests/` |
 
 Value representation in IR: `int→i64`, `float→double`, `bool→i1`, `nil→i64 0`, `string/table/any→i8*`.

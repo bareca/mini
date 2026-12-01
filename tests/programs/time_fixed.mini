@@ -1,0 +1,11 @@
+main(): nil
+    print(time.strftime("%Y-%m-%d %H:%M:%S %A %j", 1700000000.0))
+    t = time.now(0.0)
+    print(t.year, t.month, t.day, t.hour, t.minute, t.second, t.weekday, t.yearday)
+    d = time.now(1700000000)
+    print(d.year, d.month, d.day, d.hour, d.weekday, d.yearday)
+    print(time.strftime("%d/%m/%y", 86400.0 * 365.0), "[" + time.strftime("") + "]")
+    start: float = time.monotonic()
+    time.sleep(0.05)
+    print(time.monotonic() - start >= 0.05, time.time() > 1.7e9, time.now().year >= 2026)
+    print(time.strftime("%Y") == string(time.now().year), len(time.strftime("%H:%M:%S")))

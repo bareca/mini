@@ -56,13 +56,13 @@ static Scope *global_scope;
 static Symbol *g_head, *g_tail; /* every user global, in source order   */
 static Symbol *cur_fn;          /* function being checked, NULL in globals */
 static int cur_item;            /* index of the global being initialised  */
-#define NBUILTINS 11
+#define NBUILTINS 12
 static Symbol builtins[NBUILTINS];
 
 static const char *predeclared[] = {
     "print", "input", "len", "keys", "int", "float", "string", "type",
-    "format", "ord", "chr",
-    "bool", "nil", "table", "any", "true", "false", NULL
+    "format", "ord", "chr", "open", "random", "time",
+    "bool", "nil", "table", "any", "file", "true", "false", NULL
 };
 
 static int is_predeclared(const char *n)
@@ -135,7 +135,8 @@ static void init_builtins(void)
         {"len", BI_LEN, TY_INT},       {"keys", BI_KEYS, TY_TABLE},
         {"int", BI_INT, TY_INT},       {"float", BI_FLOAT, TY_FLOAT},
         {"string", BI_STRING, TY_STRING}, {"type", BI_TYPE, TY_STRING},
-        {"format", BI_FORMAT, TY_STRING}, {"ord", BI_ORD, TY_INT}, {"chr", BI_CHR, TY_STRING}
+        {"format", BI_FORMAT, TY_STRING}, {"ord", BI_ORD, TY_INT}, {"chr", BI_CHR, TY_STRING},
+        {"open", BI_OPEN, TY_FILE}
     };
     for (int i = 0; i < NBUILTINS; i++) {
         memset(&builtins[i], 0, sizeof builtins[i]);
@@ -155,6 +156,7 @@ static Type type_from_name(const char *s)
     if (!strcmp(s, "nil"))    return TY_NIL;
     if (!strcmp(s, "table"))  return TY_TABLE;
     if (!strcmp(s, "any"))    return TY_ANY;     /* explicit "any value" (generic helpers) */
+    if (!strcmp(s, "file"))   return TY_FILE;    /* handle returned by open() */
     return TY_UNDEF;
 }
 
@@ -196,7 +198,7 @@ static int assignable(Type from, Type to)
     if (from == to) return 1;
     if (to == TY_ANY) return 1;             /* anything can be stored in an `any` */
     if (from == TY_INT && to == TY_FLOAT) return 1;
-    if (from == TY_NIL && to == TY_TABLE) return 1;   /* table references are nullable */
+    if (from == TY_NIL && (to == TY_TABLE || to == TY_FILE)) return 1;   /* references are nullable */
     if (from == TY_ANY) return 1;           /* checked at run time */
     return 0;
 }
@@ -251,8 +253,8 @@ static Type check_binary(Node *e)
             e->optype = TY_ANY;
             return TY_BOOL;
         }
-        if ((lt == TY_NIL && rt == TY_TABLE) || (lt == TY_TABLE && rt == TY_NIL)) {
-            e->optype = TY_TABLE;                /* compare the reference with nil */
+        if ((lt == TY_NIL && (rt == TY_TABLE || rt == TY_FILE)) || (rt == TY_NIL && (lt == TY_TABLE || lt == TY_FILE))) {
+            e->optype = lt == TY_NIL ? rt : lt;  /* compare the reference with nil */
             return TY_BOOL;
         }
         if (is_numeric(lt) && is_numeric(rt)) { e->optype = arith_type(lt, rt); return TY_BOOL; }
@@ -289,7 +291,42 @@ static Type check_binary(Node *e)
     return fail;
 }
 
-/* ------------------------------------------------------------- string methods */
+/* ------------------------------------------------------------- arguments */
+
+/* Type-check every argument.  Positional types go to (*at)[0..npos-1]; the
+ * value of each keyword argument is checked and its type kept in the KWARG
+ * node.  Returns npos. */
+static int check_args(Node *list, Type **at, int *nkw)
+{
+    int total = 0;
+    for (Node *a = list; a; a = a->next) total++;
+    *at = calloc((size_t)(total ? total : 1), sizeof **at);
+    int npos = 0, seen_kw = 0;
+    *nkw = 0;
+    for (Node *a = list; a; a = a->next) {
+        if (a->kind == N_KWARG) {
+            a->type = check_expr(a->a);
+            (*nkw)++;
+            seen_kw = 1;
+        } else {
+            Type t = check_expr(a);
+            if (seen_kw) serr(a->line, a->col, "Positional argument follows keyword argument");
+            else (*at)[npos++] = t;
+        }
+    }
+    return npos;
+}
+
+static void reject_kwargs(Node *list, const char *message)
+{
+    for (Node *a = list; a; a = a->next)
+        if (a->kind == N_KWARG) {
+            serr(a->line, a->col, "%s", message);
+            return;
+        }
+}
+
+/* ------------------------------------------------------------- methods */
 
 const MethodInfo string_methods[] = {
     { "upper",      0, 0, { TY_UNDEF,  TY_UNDEF  }, TY_STRING },
@@ -322,6 +359,16 @@ const MethodInfo table_methods[] = {
 };
 const int n_table_methods = (int)(sizeof table_methods / sizeof table_methods[0]);
 
+/* Files: handles returned by open(path, "r" | "w" | "a"). */
+const MethodInfo file_methods[] = {
+    { "read",      0, 0, { TY_UNDEF,  TY_UNDEF }, TY_STRING },
+    { "readline",  0, 0, { TY_UNDEF,  TY_UNDEF }, TY_STRING },
+    { "readlines", 0, 0, { TY_UNDEF,  TY_UNDEF }, TY_TABLE  },
+    { "write",     1, 1, { TY_STRING, TY_UNDEF }, TY_INT    },
+    { "close",     0, 0, { TY_UNDEF,  TY_UNDEF }, TY_NIL    },
+};
+const int n_file_methods = (int)(sizeof file_methods / sizeof file_methods[0]);
+
 static int find_method(const MethodInfo *tab, int n, const char *name)
 {
     for (int k = 0; k < n; k++)
@@ -329,44 +376,124 @@ static int find_method(const MethodInfo *tab, int n, const char *name)
     return -1;
 }
 
+/* ------------------------------------------------------------- modules */
+
+const ModuleFn module_fns[] = {
+    { "random", "seed",      1, 1, { TY_INT,    TY_UNDEF }, TY_NIL,   NULL },
+    { "random", "random",    0, 0, { TY_UNDEF,  TY_UNDEF }, TY_FLOAT, NULL },
+    { "random", "randint",   2, 2, { TY_INT,    TY_INT   }, TY_INT,   NULL },
+    { "random", "choice",    1, 1, { TY_TABLE,  TY_UNDEF }, TY_ANY,   NULL },
+    { "random", "choices",   1, 2, { TY_TABLE,  TY_INT   }, TY_TABLE, "k"  },
+    { "random", "shuffle",   1, 1, { TY_TABLE,  TY_UNDEF }, TY_TABLE, NULL },
+    { "time",   "time",      0, 0, { TY_UNDEF,  TY_UNDEF }, TY_FLOAT, NULL },
+    { "time",   "monotonic", 0, 0, { TY_UNDEF,  TY_UNDEF }, TY_FLOAT, NULL },
+    { "time",   "sleep",     1, 1, { TY_FLOAT,  TY_UNDEF }, TY_NIL,   NULL },
+    { "time",   "now",       0, 1, { TY_FLOAT,  TY_UNDEF }, TY_TABLE, NULL },
+    { "time",   "strftime",  1, 2, { TY_STRING, TY_FLOAT }, TY_STRING, NULL },
+};
+const int n_module_fns = (int)(sizeof module_fns / sizeof module_fns[0]);
+
+int is_module_name(const char *name)
+{
+    return !strcmp(name, "random") || !strcmp(name, "time");
+}
+
+static Type check_module_call(Node *e)
+{
+    const char *mod = e->a->text;
+    Type *at;
+    int nkw;
+    int npos = check_args(e->list, &at, &nkw);
+
+    int idx = -1;
+    for (int k = 0; k < n_module_fns; k++)
+        if (!strcmp(module_fns[k].module, mod) && !strcmp(module_fns[k].name, e->text)) idx = k;
+    if (idx < 0) {
+        serr(e->line, e->col, "Module '%s' has no function '%s'", mod, e->text);
+        free(at);
+        return TY_UNDEF;
+    }
+    const ModuleFn *f = &module_fns[idx];
+    e->flag = 3;
+    e->ival = idx;
+
+    /* keyword argument: only the one the function declares, and only for its last parameter */
+    int supplied = npos;
+    Node *kwn = NULL;
+    for (Node *a = e->list; a; a = a->next) {
+        if (a->kind != N_KWARG) continue;
+        if (!f->kw || strcmp(a->text, f->kw)) {
+            serr(a->line, a->col, "%s.%s() has no keyword argument '%s'", mod, e->text, a->text);
+        } else if (npos >= f->nargs) {
+            serr(a->line, a->col, "%s.%s(): '%s' was already given positionally", mod, e->text, a->text);
+        } else {
+            a->flag = f->nargs;               /* slot index + 1 */
+            kwn = a;
+            supplied++;
+        }
+    }
+    if (supplied < f->minargs || supplied > f->nargs) {
+        if (f->minargs == f->nargs)
+            serr(e->line, e->col, "%s.%s() expects %d argument%s, got %d",
+                 mod, e->text, f->nargs, f->nargs == 1 ? "" : "s", supplied);
+        else
+            serr(e->line, e->col, "%s.%s() expects %d to %d arguments, got %d",
+                 mod, e->text, f->minargs, f->nargs, supplied);
+    } else {
+        int i = 0;
+        for (Node *a = e->list; a && a->kind != N_KWARG; a = a->next, i++)
+            if (!assignable(at[i], f->ptypes[i]))
+                serr(a->line, a->col, "Incompatible type %s in argument %d of %s.%s() (expected %s)",
+                     type_name(at[i]), i + 1, mod, e->text, type_name(f->ptypes[i]));
+        if (kwn && !assignable(kwn->type, f->ptypes[f->nargs - 1]))
+            serr(kwn->a->line, kwn->a->col, "Incompatible type %s for keyword argument '%s' (expected %s)",
+                 type_name(kwn->type), kwn->text, type_name(f->ptypes[f->nargs - 1]));
+    }
+    free(at);
+    return f->ret;
+}
+
 static Type check_method(Node *e)
 {
+    if (e->a->kind == N_IDENT && is_module_name(e->a->text))
+        return check_module_call(e);
+
     Type rt = check_expr(e->a);
-    int n = 0;
-    for (Node *a = e->list; a; a = a->next) n++;
-    Type *at = calloc((size_t)(n ? n : 1), sizeof *at);
-    int i = 0;
-    for (Node *a = e->list; a; a = a->next) at[i++] = check_expr(a);
+    Type *at;
+    int nkw;
+    int n = check_args(e->list, &at, &nkw);
+    reject_kwargs(e->list, "Methods do not take keyword arguments");
 
-    int is = find_method(string_methods, n_string_methods, e->text);
-    int it = find_method(table_methods, n_table_methods, e->text);
+    int found[3];
+    found[0] = find_method(string_methods, n_string_methods, e->text);
+    found[1] = find_method(table_methods, n_table_methods, e->text);
+    found[2] = find_method(file_methods, n_file_methods, e->text);
+    static const char *fam_name[3] = { "string", "table", "file" };
+    int matches = (found[0] >= 0) + (found[1] >= 0) + (found[2] >= 0);
 
-    /* decide which family the receiver selects */
-    int family = -1, idx = -1;                  /* family: 0 string, 1 table */
-    if (rt == TY_STRING) {
-        family = 0; idx = is;
-        if (idx < 0) serr(e->line, e->col, "Unknown string method '%s'", e->text);
-    } else if (rt == TY_TABLE) {
-        family = 1; idx = it;
-        if (idx < 0) serr(e->line, e->col, "Unknown table method '%s'", e->text);
+    int family = -1, idx = -1;                  /* family: 0 string, 1 table, 2 file */
+    if (rt == TY_STRING || rt == TY_TABLE || rt == TY_FILE) {
+        family = rt == TY_STRING ? 0 : rt == TY_TABLE ? 1 : 2;
+        idx = found[family];
+        if (idx < 0) serr(e->line, e->col, "Unknown %s method '%s'", fam_name[family], e->text);
     } else if (rt == TY_ANY) {
-        if (is >= 0 && it >= 0) {
+        if (matches > 1)
             serr(e->line, e->col,
-                 "Method '%s' exists for both strings and tables: declare the receiver as string or table",
+                 "Method '%s' exists for several types: declare the receiver's type (string or table) first",
                  e->text);
-        } else if (is >= 0) { family = 0; idx = is; }
-        else if (it >= 0)   { family = 1; idx = it; }
-        else serr(e->line, e->col, "Unknown method '%s'", e->text);
+        else if (matches == 0) serr(e->line, e->col, "Unknown method '%s'", e->text);
+        else for (int f = 0; f < 3; f++) if (found[f] >= 0) { family = f; idx = found[f]; }
     } else if (rt == TY_UNDEF) {
-        family = (is >= 0) ? 0 : 1; idx = (is >= 0) ? is : it;
+        for (int f = 0; f < 3 && idx < 0; f++) if (found[f] >= 0) { family = f; idx = found[f]; }
     } else {
-        serr(e->line, e->col, "Cannot call method '%s' on type %s (strings and tables only)",
+        serr(e->line, e->col, "Cannot call method '%s' on type %s (strings, tables and files only)",
              e->text, type_name(rt));
     }
 
     Type result = TY_UNDEF;
     if (idx >= 0) {
-        const MethodInfo *m = family == 0 ? &string_methods[idx] : &table_methods[idx];
+        const MethodInfo *tab = family == 0 ? string_methods : family == 1 ? table_methods : file_methods;
+        const MethodInfo *m = &tab[idx];
         e->flag = family;
         e->ival = idx;
         result = m->ret;
@@ -378,8 +505,8 @@ static Type check_method(Node *e)
                 serr(e->line, e->col, "Method '%s' expects %d to %d arguments, got %d",
                      e->text, m->minargs, m->nargs, n);
         } else {
-            i = 0;
-            for (Node *a = e->list; a; a = a->next, i++)
+            int i = 0;
+            for (Node *a = e->list; a && a->kind != N_KWARG; a = a->next, i++)
                 if (!assignable(at[i], m->ptypes[i]))
                     serr(a->line, a->col,
                          "Incompatible type %s in argument %d of method '%s' (expected %s)",
@@ -401,6 +528,27 @@ static void check_arg_count(Node *call, int got, int lo, int hi)
     else
         serr(call->line, call->col, "Function '%s' expects %d to %d arguments, got %d",
              call->text, lo, hi, got);
+}
+
+/* print("a", "b", sep=", ", end="") */
+static void check_print_kwargs(Node *e)
+{
+    int seen_sep = 0, seen_end = 0;
+    for (Node *a = e->list; a; a = a->next) {
+        if (a->kind != N_KWARG) continue;
+        int *seen = NULL;
+        if (!strcmp(a->text, "sep"))      { a->flag = 1; seen = &seen_sep; }
+        else if (!strcmp(a->text, "end")) { a->flag = 2; seen = &seen_end; }
+        else {
+            serr(a->line, a->col, "print() has no keyword argument '%s' (use sep= or end=)", a->text);
+            continue;
+        }
+        if (*seen) serr(a->line, a->col, "Keyword argument '%s' given twice", a->text);
+        *seen = 1;
+        if (a->type != TY_STRING && a->type != TY_ANY && a->type != TY_UNDEF)
+            serr(a->a->line, a->a->col, "Incompatible type %s for keyword argument '%s' (expected string)",
+                 type_name(a->type), a->text);
+    }
 }
 
 static Type check_builtin_call(Node *e, Symbol *s, Type *at, int n)
@@ -461,6 +609,15 @@ static Type check_builtin_call(Node *e, Symbol *s, Type *at, int n)
             serr(arg->line, arg->col, "Incompatible type %s in argument 1 of call to 'chr' (expected int)",
                  type_name(at[0]));
         return TY_STRING;
+    case BI_OPEN: {
+        check_arg_count(e, n, 1, 2);
+        Node *a = arg;
+        for (int i = 0; i < n && a; i++, a = a->next)
+            if (at[i] != TY_STRING && at[i] != TY_ANY && at[i] != TY_UNDEF)
+                serr(a->line, a->col, "Incompatible type %s in argument %d of call to 'open' (expected string)",
+                     type_name(at[i]), i + 1);
+        return TY_FILE;
+    }
     default:
         return TY_UNDEF;
     }
@@ -468,11 +625,9 @@ static Type check_builtin_call(Node *e, Symbol *s, Type *at, int n)
 
 static Type check_call(Node *e)
 {
-    int n = 0;
-    for (Node *a = e->list; a; a = a->next) n++;
-    Type *at = calloc((size_t)(n ? n : 1), sizeof *at);
-    int i = 0;
-    for (Node *a = e->list; a; a = a->next) at[i++] = check_expr(a);
+    Type *at;
+    int nkw;
+    int n = check_args(e->list, &at, &nkw);
 
     Symbol *s = lookup(e->text);
     Type result = TY_UNDEF;
@@ -483,16 +638,25 @@ static Type check_call(Node *e)
         serr(e->line, e->col, "Symbol '%s' is not a function", e->text);
     } else if (s->kind == SYM_BUILTIN) {
         e->sym = s;
+        if (s->builtin == BI_PRINT) check_print_kwargs(e);
+        else {
+            char msg[96];
+            snprintf(msg, sizeof msg, "Function '%s' does not take keyword arguments", e->text);
+            reject_kwargs(e->list, msg);
+        }
         result = check_builtin_call(e, s, at, n);
     } else {
         e->sym = s;
         result = s->type;
+        char msg[128];
+        snprintf(msg, sizeof msg, "Function '%s' does not take keyword arguments", e->text);
+        reject_kwargs(e->list, msg);
         if (n != s->nparams) {
             serr(e->line, e->col, "Function '%s' expects %d argument%s, got %d",
                  e->text, s->nparams, s->nparams == 1 ? "" : "s", n);
         } else {
-            i = 0;
-            for (Node *a = e->list; a; a = a->next, i++)
+            int i = 0;
+            for (Node *a = e->list; a && a->kind != N_KWARG; a = a->next, i++)
                 if (!assignable(at[i], s->ptypes[i]))
                     serr(a->line, a->col,
                          "Incompatible type %s in argument %d of call to '%s' (expected %s)",
@@ -519,6 +683,11 @@ static Type check_expr(Node *e)
         if (!strcmp(e->text, "true"))  { e->kind = N_TRUE;  t = TY_BOOL; break; }
         if (!strcmp(e->text, "false")) { e->kind = N_FALSE; t = TY_BOOL; break; }
         if (!strcmp(e->text, "nil"))   { e->kind = N_NIL;   t = TY_NIL;  break; }
+        if (is_module_name(e->text)) {
+            serr(e->line, e->col, "Module '%s' cannot be used as a value: call one of its functions, e.g. %s.%s()",
+                 e->text, e->text, !strcmp(e->text, "random") ? "random" : "time");
+            break;
+        }
         Symbol *s = lookup(e->text);
         if (!s) {
             serr(e->line, e->col, "Cannot find symbol '%s'", e->text);
@@ -676,14 +845,15 @@ static void check_stmt(Node *s)
                     tg->sym = sym;
                     tg->type = TY_TABLE;
                 } else {
-                    if (vt == TY_UNDEF)
-                        serr(tg->line, tg->col, "Cannot find symbol '%s'", tg->text);
-                    else
+                    if (is_predeclared(tg->text))
+                        serr(tg->line, tg->col, "Cannot assign to predeclared name '%s'", tg->text);
+                    else if (vt != TY_UNDEF)       /* (an UNDEF value already has its own error) */
                         serr(tg->line, tg->col,
                              "Cannot find symbol '%s' (to declare it write: %s: <type> = ...)",
                              tg->text, tg->text);
                     /* declare it anyway (with the value's type) so later uses don't cascade */
-                    tg->sym = declare_local(tg->text, SYM_VAR, vt, tg, tg->line, tg->col);
+                    if (!is_predeclared(tg->text))
+                        tg->sym = declare_local(tg->text, SYM_VAR, vt, tg, tg->line, tg->col);
                     tg->type = vt;
                 }
             } else if (sym->kind == SYM_FUNC || sym->kind == SYM_BUILTIN) {

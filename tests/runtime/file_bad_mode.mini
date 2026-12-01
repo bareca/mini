@@ -1,0 +1,2 @@
+main(): nil
+    f: file = open("/tmp/x.txt", "rw")

@@ -4,7 +4,7 @@ Line 5, column 16: Incompatible type float as slice bound (expected int)
 Line 5, column 25: Operator '[:]' cannot be applied to type int
 Line 5, column 50: Incompatible type string as slice bound (expected int)
 Line 6, column 16: Unknown string method 'shout'
-Line 6, column 27: Cannot call method 'upper' on type int (strings and tables only)
+Line 6, column 27: Cannot call method 'upper' on type int (strings, tables and files only)
 Line 6, column 46: Incompatible type int in argument 1 of method 'find' (expected string)
 Line 6, column 55: Method 'find' expects 1 argument, got 0
 Line 6, column 68: Method 'replace' expects 2 arguments, got 1

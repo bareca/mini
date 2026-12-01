@@ -6,6 +6,7 @@
 #   tests/snapshots/X.mini         -> -l / -t / -s output compared with X.lex / X.ast / X.sem
 # Set UPDATE=1 to (re)generate the expected files.
 cd "$(dirname "$0")/.." || exit 2
+export TZ=UTC            # make the time tests deterministic
 MINI=./mini
 pass=0; fail=0
 

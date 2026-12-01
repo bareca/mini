@@ -1,0 +1,3 @@
+main(): nil
+    f: file = open("/tmp/mini_test_files.txt", "r")
+    f.write("x")

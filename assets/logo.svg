@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Mini language logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22305a"/>
+      <stop offset="1" stop-color="#0c1120"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#shine)"/>
+  <rect x="9.5" y="9.5" width="237" height="237" rx="54.5" fill="none" stroke="#5b73b5" stroke-opacity="0.45" stroke-width="3"/>
+  <!-- four lines of Mini code: header, two nested body lines, then a return back at body level -->
+  <rect x="52"  y="60"  width="104" height="24" rx="12" fill="#2dd4bf"/>
+  <rect x="84"  y="98"  width="96"  height="24" rx="12" fill="#e6edf7"/>
+  <rect x="116" y="136" width="64"  height="24" rx="12" fill="#e6edf7"/>
+  <rect x="84"  y="174" width="76"  height="24" rx="12" fill="#f59e0b"/>
+</svg>

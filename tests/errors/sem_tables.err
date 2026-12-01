@@ -1,8 +1,8 @@
 Line 6, column 13: Unknown table method 'upper'
 Line 6, column 24: Unknown string method 'append'
 Line 6, column 37: Unknown method 'nosuch'
-Line 6, column 49: Method 'contains' exists for both strings and tables: declare the receiver as string or table
-Line 6, column 64: Cannot call method 'pop' on type int (strings and tables only)
+Line 6, column 49: Method 'contains' exists for several types: declare the receiver's type (string or table) first
+Line 6, column 64: Cannot call method 'pop' on type int (strings, tables and files only)
 Line 7, column 17: Incompatible type string in argument 1 of method 'pop' (expected int)
 Line 7, column 25: Method 'pop' expects 0 to 1 arguments, got 2
 Line 7, column 38: Method 'insert' expects 2 arguments, got 1

@@ -1,0 +1,20 @@
+/* roll a die 600 times (seeded, so the output is always the same) and draw a histogram */
+roll(counts, n: int)
+    if n == 0
+        return counts
+    k: int = random.randint(1, 6)
+    counts[k - 1] = counts[k - 1] + 1
+    return roll(counts, n - 1)
+
+bar(counts, i: int): nil
+    if i >= len(counts)
+        return
+    n: int = counts[i]
+    print(f"{i + 1} | {"#".repeat(n / 5)} {n}")
+    return bar(counts, i + 1)
+
+main(): nil
+    random.seed(2026)
+    bar(roll({0, 0, 0, 0, 0, 0}, 600), 0)
+    print("600 rolls", end=" ")
+    print("(same output every run: the seed is fixed)")

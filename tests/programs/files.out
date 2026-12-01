@@ -1,0 +1,15 @@
+11 14
+first line
+second line 2
+appended
+[][]
+3 {"first line\n", "second line 2\n", "appended\n"}
+1 SQUARED IS 1
+2 SQUARED IS 4
+3 SQUARED IS 9
+4 SQUARED IS 16
+5 SQUARED IS 25
+true false file nil
+<closed file /tmp/mini_test_files.txt (w)>
+1 squared is 1
+<closed file /tmp/mini_test_files.txt (r)>

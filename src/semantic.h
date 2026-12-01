@@ -9,7 +9,7 @@ typedef enum { SYM_VAR, SYM_PARAM, SYM_FUNC, SYM_BUILTIN } SymKind;
 
 typedef enum {
     BI_NONE, BI_PRINT, BI_INPUT, BI_LEN, BI_KEYS, BI_INT, BI_FLOAT, BI_STRING, BI_TYPE,
-    BI_FORMAT, BI_ORD, BI_CHR
+    BI_FORMAT, BI_ORD, BI_CHR, BI_OPEN
 } Builtin;
 
 typedef struct Symbol {
@@ -31,13 +31,29 @@ typedef struct Symbol {
     char *slot;                /* codegen: name of the alloca                 */
 } Symbol;
 
-/* Methods:  s.upper(), t.append(x), ...
- * Node.flag = 0 -> string method, 1 -> table method;  Node.ival = index in the table */
+/* Methods:  s.upper(), t.append(x), f.read(), ...
+ * Node.flag = 0 string method, 1 table method, 2 file method, 3 module function;
+ * Node.ival = index in the corresponding table */
 typedef struct { const char *name; int minargs, nargs; Type ptypes[2]; Type ret; } MethodInfo;
 extern const MethodInfo string_methods[];
 extern const int n_string_methods;
 extern const MethodInfo table_methods[];
 extern const int n_table_methods;
+extern const MethodInfo file_methods[];
+extern const int n_file_methods;
+
+/* Module functions:  random.randint(1, 6), time.time(), ...
+ * kw: name of the keyword argument that may supply the LAST parameter (random.choices(t, k=3)) */
+typedef struct {
+    const char *module, *name;
+    int minargs, nargs;
+    Type ptypes[2];
+    Type ret;
+    const char *kw;
+} ModuleFn;
+extern const ModuleFn module_fns[];
+extern const int n_module_fns;
+int is_module_name(const char *name);
 
 /* Runs the whole semantic phase.  Diagnostics are printed (sorted by
  * position) to stderr.  Returns the number of semantic errors. */

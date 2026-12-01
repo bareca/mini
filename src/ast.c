@@ -6,19 +6,19 @@ static const char *kind_names[] = {
     "Program", "FuncDecl", "Param", "Type",
     "VarDecl", "Assign", "If", "Return", "ExprStmt", "Block",
     "IntLit", "FloatLit", "StrLit", "True", "False", "Nil", "Ident",
-    "Call", "Index", "Field", "Slice", "Method", "Table", "Entry",
+    "Call", "Index", "Field", "Slice", "Method", "Table", "Entry", "Kwarg",
     "Or", "And", "Not", "Eq", "Ne", "Lt", "Le", "Gt", "Ge",
     "Add", "Sub", "Mul", "Div", "Mod", "Neg"
 };
 
 static const char *type_names[] = {
-    "undef", "int", "float", "string", "bool", "nil", "table", "any"
+    "undef", "int", "float", "string", "bool", "nil", "table", "any", "file"
 };
 
 const char *kind_name(NodeKind k) { return kind_names[k]; }
 const char *type_name(Type t)     { return type_names[t]; }
 int is_numeric(Type t)            { return t == TY_INT || t == TY_FLOAT; }
-int is_expr_kind(NodeKind k)      { return k >= N_INT && k <= N_NEG && k != N_ENTRY; }
+int is_expr_kind(NodeKind k)      { return k >= N_INT && k <= N_NEG && k != N_ENTRY && k != N_KWARG; }
 
 Node *node_new(NodeKind kind, int line, int col)
 {
@@ -92,7 +92,7 @@ static void print_node(const Node *n, int depth, int annotated, FILE *out)
 
     switch (n->kind) {
     case N_FUNC: case N_PARAM: case N_TYPE: case N_VARDECL:
-    case N_IDENT: case N_CALL: case N_FIELD: case N_METHOD:
+    case N_IDENT: case N_CALL: case N_FIELD: case N_METHOD: case N_KWARG:
     case N_INT: case N_FLOAT:
         if (n->text) fprintf(out, "(%s)", n->text);
         break;
