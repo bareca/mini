@@ -1,0 +1,2 @@
+main(): nil
+    print(sum({1, "a"}))

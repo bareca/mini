@@ -38,7 +38,7 @@ struct Symbol;
  *  BLOCK    list = statements
  *  CALL     text = callee, list = arguments
  *  INDEX    a = base, b = key          FIELD  a = base, text = field name
- *  SLICE    a = base, b = start or NULL, c = end or NULL   (strings only)
+ *  SLICE    a = base, b = start or NULL, c = end or NULL, list = step or NULL   (strings and tables)
  *  METHOD   a = receiver, text = method name, list = arguments  (string methods)
  *  TABLE    list = ENTRYs              ENTRY  a = key (NULL if positional), b = value
  *  KWARG    text = keyword, a = value   (keyword arguments, after the positional ones: print("x", end=""))

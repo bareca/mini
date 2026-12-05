@@ -1,0 +1,13 @@
+main(): nil
+    x: int = 5 @ 3
+    y: int = (1 +
+    print("a")
+    s: string = "unterminated
+    z: int = 2 2
+    t = {1, 2
+    print("b")
+    if x ==
+        print("skipped")
+    print(f"{}")
+    w: int = 7
+    return 1 +

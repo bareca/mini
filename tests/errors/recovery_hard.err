@@ -1,0 +1,11 @@
+Line 1, column 10: syntax error, unexpected end of line
+Line 4, column 10: syntax error, unexpected identifier, expecting ')'
+Line 7, column 15: syntax error, unexpected identifier, expecting indent
+Line 12, column 21: syntax error, unexpected end of line
+Line 14, column 22: syntax error, unexpected '*'
+Line 17, column 9: syntax error, unexpected indent
+Line 21, column 9: syntax error, unexpected indent, expecting end of line
+Line 26, column 12: syntax error, unexpected integer literal, expecting ',' or '}'
+Line 30, column 5: syntax error, unexpected identifier, expecting ',' or '}'
+Line 36, column 1: syntax error, unexpected identifier
+Line 39, column 5: syntax error, unexpected identifier

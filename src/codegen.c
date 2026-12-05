@@ -417,6 +417,43 @@ static Val gen_builtin(Node *e)
         free(vs);
         return mkval(TY_NIL, "0");
     }
+    case BI_VALUES: case BI_SUM: {
+        Val a = table_nn(coerce(gen_expr(e->list), TY_TABLE, e->line), e->line);
+        r.t = s->builtin == BI_VALUES ? TY_TABLE : TY_ANY;
+        rcall(r.s, P, s->builtin == BI_VALUES ? "rt_tbl_values" : "rt_tbl_sum", "%s %s, i32 %d", P, a.s, e->line);
+        return r;
+    }
+    case BI_MIN: case BI_MAX: {
+        int is_min = s->builtin == BI_MIN;
+        int n = 0;
+        for (Node *a = e->list; a; a = a->next) n++;
+        if (n == 1) {                                       /* min(table) */
+            Val a = table_nn(coerce(gen_expr(e->list), TY_TABLE, e->line), e->line);
+            r.t = TY_ANY;
+            rcall(r.s, P, is_min ? "rt_tbl_min" : "rt_tbl_max", "%s %s, i32 %d", P, a.s, e->line);
+            return r;
+        }
+        Type ot = e->optype;                                /* min(a, b, ...): fold with select */
+        Val acc = coerce(gen_expr(e->list), ot, e->line);
+        for (Node *a = e->list->next; a; a = a->next) {
+            Val b = coerce(gen_expr(a), ot, a->line);
+            char c[40], res[40];
+            if (ot == TY_STRING) {
+                char k[40];
+                rcall(k, "i32", "rt_str_cmp", "%s %s, %s %s", P, b.s, P, acc.s);
+                newtmp(c);
+                I("%s = icmp %s i32 %s, 0", c, is_min ? "slt" : "sgt", k);
+            } else {
+                newtmp(c);
+                if (ot == TY_FLOAT) I("%s = fcmp %s double %s, %s", c, is_min ? "olt" : "ogt", b.s, acc.s);
+                else I("%s = icmp %s i64 %s, %s", c, is_min ? "slt" : "sgt", b.s, acc.s);
+            }
+            newtmp(res);
+            I("%s = select i1 %s, %s %s, %s %s", res, c, llty(ot), b.s, llty(ot), acc.s);
+            acc = mkval(ot, res);
+        }
+        return acc;
+    }
     case BI_OPEN: {
         Val path = coerce(gen_expr(e->list), TY_STRING, e->line);
         Val mode = e->list->next ? coerce(gen_expr(e->list->next), TY_STRING, e->line) : str_const("r");
@@ -588,7 +625,14 @@ static Val gen_expr(Node *e)
         Val base = gen_expr(e->a);
         Val lo = e->b ? coerce(gen_expr(e->b), TY_INT, e->b->line) : mkval(TY_INT, "0");
         Val hi = e->c ? coerce(gen_expr(e->c), TY_INT, e->c->line) : mkval(TY_INT, "9223372036854775807");
-        if (base.t == TY_STRING) {
+        if (e->list) {                                       /* s[a:b:step] */
+            Val st = coerce(gen_expr(e->list), TY_INT, e->list->line);
+            int flags = (e->b ? 1 : 0) | (e->c ? 2 : 0);
+            const char *fn = base.t == TY_STRING ? "rt_str_slice_step" : base.t == TY_TABLE ? "rt_tbl_slice_step"
+                                                                                          : "rt_any_slice_step";
+            v.t = base.t == TY_STRING ? TY_STRING : base.t == TY_TABLE ? TY_TABLE : TY_ANY;
+            rcall(v.s, P, fn, "%s %s, i64 %s, i64 %s, i64 %s, i32 %d, i32 %d", P, base.s, lo.s, hi.s, st.s, flags, e->line);
+        } else if (base.t == TY_STRING) {
             v.t = TY_STRING;
             rcall(v.s, P, "rt_str_slice", "%s %s, i64 %s, i64 %s", P, base.s, lo.s, hi.s);
         } else if (base.t == TY_TABLE) {
@@ -914,6 +958,10 @@ static const char *const runtime_decls[] = {
     "declare i32 @rt_tbl_contains($P, $P, i32)", "declare $P @rt_tbl_reverse($P, i32)",
     "declare $P @rt_tbl_sort($P, i32)", "declare $P @rt_tbl_copy($P, i32)",
     "declare $P @rt_tbl_slice($P, i64, i64, i32)", "declare $P @rt_any_slice($P, i64, i64, i32)",
+    "declare $P @rt_str_slice_step($P, i64, i64, i64, i32, i32)", "declare $P @rt_tbl_slice_step($P, i64, i64, i64, i32, i32)",
+    "declare $P @rt_any_slice_step($P, i64, i64, i64, i32, i32)",
+    "declare $P @rt_tbl_values($P, i32)", "declare $P @rt_tbl_sum($P, i32)",
+    "declare $P @rt_tbl_min($P, i32)", "declare $P @rt_tbl_max($P, i32)",
     /* files */
     "declare $P @rt_box_file($P)", "declare $P @rt_unbox_file($P, i32)", "declare $P @rt_open($P, $P, i32)",
     "declare $P @rt_file_read($P, i32)", "declare $P @rt_file_readline($P, i32)",

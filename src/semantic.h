@@ -9,7 +9,7 @@ typedef enum { SYM_VAR, SYM_PARAM, SYM_FUNC, SYM_BUILTIN } SymKind;
 
 typedef enum {
     BI_NONE, BI_PRINT, BI_INPUT, BI_LEN, BI_KEYS, BI_INT, BI_FLOAT, BI_STRING, BI_TYPE,
-    BI_FORMAT, BI_ORD, BI_CHR, BI_OPEN
+    BI_FORMAT, BI_ORD, BI_CHR, BI_OPEN, BI_VALUES, BI_MIN, BI_MAX, BI_SUM
 } Builtin;
 
 typedef struct Symbol {

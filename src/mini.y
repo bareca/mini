@@ -10,11 +10,13 @@
  *             | expr '=' expr                (assignment / table declaration)
  *             | call | RETURN [expr]
  *   if_stmt   : 'if' expr block { 'elif' expr block } [ 'else' block ]
- *   expr      : ... | expr '[' [expr] ':' [expr] ']'      (string slice)
+ *   expr      : ... | expr '[' [expr] ':' [expr] [':' [expr]] ']'   (slice, optional step)
  *             | expr '.' IDENT '(' [args] ')'              (string method)
  *
- * The parser stops at the first syntax error (indentation based syntax makes
- * local recovery unreliable), freeing every partially built tree.
+ * After a syntax error the parser resynchronises at the next statement (or
+ * top-level item), so several errors are reported in one run; see
+ * lex_begin_recovery() in mini.l for how the INDENT/DEDENT structure is kept
+ * balanced.
  */
 %{
 #include <stdio.h>
@@ -25,6 +27,10 @@
 
 int yylex(void);
 void yyerror(const char *msg);
+void lex_begin_recovery(void);          /* mini.l: skip to a safe point after a syntax error */
+void lex_stop(void);                    /* mini.l: stop reading (too many errors) */
+
+#define MAX_ERRORS 25
 
 /* Print token aliases without bison's extra surrounding double quotes. */
 static size_t tname_copy(char *res, const char *str)
@@ -109,6 +115,8 @@ top_items
 top_item
     : func_def
     | global_decl NEWLINE               { $$ = $1; }
+    | error NEWLINE                     /* recovery: drop the broken item, keep parsing */
+        { $$ = node_new(N_BLOCK, @1.first_line, @1.first_column); yyerrok; }
     ;
 
 global_decl
@@ -164,6 +172,8 @@ stmts
 stmt
     : simple_stmt NEWLINE               { $$ = $1; }
     | if_stmt                           { $$ = $1; }
+    | error NEWLINE                     /* recovery: drop the broken statement, keep parsing */
+        { $$ = node_new(N_BLOCK, @1.first_line, @1.first_column); yyerrok; }
     ;
 
 simple_stmt
@@ -174,16 +184,20 @@ simple_stmt
     | expr ASSIGN expr
         { if (!is_lvalue($1)) {
               diag_error($1->line, $1->col, "syntax error: cannot assign to this expression");
-              ast_free($1); ast_free($3); YYABORT;
-          }
-          $$ = node_new(N_ASSIGN, @2.first_line, @2.first_column);
-          $$->a = $1; $$->b = $3; }
+              ast_free($1); ast_free($3);
+              $$ = node_new(N_BLOCK, @2.first_line, @2.first_column);     /* the statement itself is complete */
+          } else {
+              $$ = node_new(N_ASSIGN, @2.first_line, @2.first_column);
+              $$->a = $1; $$->b = $3;
+          } }
     | expr
         { if ($1->kind != N_CALL && $1->kind != N_METHOD) {
               diag_error($1->line, $1->col, "syntax error: only calls can be used as statements");
-              ast_free($1); YYABORT;
-          }
-          $$ = node_new(N_EXPRSTMT, $1->line, $1->col); $$->a = $1; }
+              $$ = node_new(N_BLOCK, $1->line, $1->col);
+              ast_free($1);
+          } else {
+              $$ = node_new(N_EXPRSTMT, $1->line, $1->col); $$->a = $1;
+          } }
     | RETURN
         { $$ = node_new(N_RETURN, @1.first_line, @1.first_column); }
     | RETURN expr
@@ -237,6 +251,9 @@ expr
     | expr LBRACK opt_expr COLON opt_expr RBRACK
         { $$ = node_new(N_SLICE, @2.first_line, @2.first_column);
           $$->a = $1; $$->b = $3; $$->c = $5; }
+    | expr LBRACK opt_expr COLON opt_expr COLON opt_expr RBRACK
+        { $$ = node_new(N_SLICE, @2.first_line, @2.first_column);
+          $$->a = $1; $$->b = $3; $$->c = $5; $$->list = $7;   /* list = the step */ }
     | expr DOT IDENT LPAR args_opt RPAR
         { $$ = node_text(N_METHOD, @3.first_line, @3.first_column, $3);
           $$->a = $1; $$->list = $5; }
@@ -295,9 +312,19 @@ entry
 
 %%
 
+static int gave_up = 0;
+
 void yyerror(const char *msg)
 {
+    if (gave_up) return;                       /* the artificial end of input after "too many errors" */
     /* A lexical error on the same line usually caused this one: stay quiet. */
-    if (diag_count > 0 && diag_last_line == yylloc.first_line) return;
-    diag_error(yylloc.first_line, yylloc.first_column, "%s", msg);
+    if (!(diag_count > 0 && diag_last_line == yylloc.first_line))
+        diag_error(yylloc.first_line, yylloc.first_column, "%s", msg);
+    if (diag_count >= MAX_ERRORS) {
+        fprintf(stderr, "Too many errors (%d), giving up\n", MAX_ERRORS);
+        gave_up = 1;
+        lex_stop();
+        return;
+    }
+    lex_begin_recovery();                      /* the parser now pops to an `error NEWLINE` rule */
 }

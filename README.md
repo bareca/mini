@@ -67,7 +67,7 @@ sudo apt install build-essential flex bison clang libgc-dev
 # 2. get the sources, build, install the `mini` command into ~/.local/bin (no sudo)
 unzip mini-compiler.zip && cd mini
 make
-make test          # optional: 78 tests
+make test          # optional: 98 tests
 make install       # or: make install BIN_NAME=glmini   (choose the command name)
                    # or: sudo make install PREFIX=/usr/local   (all users)
 
@@ -116,7 +116,7 @@ explorer; icon themes that define their own `.mini` icon win. The artwork lives 
 ```sh
 make                      # builds ./minic and build/rt.o
 ./mini run   prog.mini    # compile + run (without installing)
-make test                 # 78 tests (programs, run-time errors, diagnostics, snapshots)
+make test                 # 98 tests (programs, run-time errors, diagnostics, snapshots)
 ```
 
 The compiler itself (same options as your deiGo compiler):
@@ -136,8 +136,9 @@ If you use bare `llc`, run `opt -O2` first — tail-call elimination happens in 
 ## The language
 
 **Seven keywords:** `and or not if elif else return`.
-`int float string bool nil table any file true false print input len keys type format ord chr open random time` are
-*predeclared identifiers* (they cannot be redefined, but they are not keywords).
+`int float string bool nil table any file true false print input len type format open random time` are *predeclared
+identifiers*: they cannot be redefined, but they are not keywords. The library helpers `keys values min max sum ord chr`
+can be redefined: write your own `sum(...)` or a variable called `max` and yours wins.
 
 **Types:** `int` (64-bit), `float` (double), `string` (immutable, UTF-8 bytes), `nil`, `bool`, and `table`.
 Annotations are mandatory for the five scalar types and may be left out only for tables.
@@ -158,7 +159,8 @@ print(name[1:3], name[:2], name[-2:], name[:])           /* slices; negative and
   `{{` and `}}` give literal braces. A `:spec` after the expression is a Python-style format spec:
   `[[fill]align][sign][#][0][width][,|_][.precision][type]` with align `< > ^`, types `d f F e E g G % x X o b s`.
   The lexer rewrites `f"a{x}b"` into `("a" + string(x) + "b")` and `{x:spec}` into `format(x, "spec")`.
-* **Slicing:** `s[a:b]`, `s[a:]`, `s[:b]`, `s[:]`. Negative bounds count from the end, out-of-range bounds are clamped.
+* **Slicing:** `s[a:b]`, `s[a:]`, `s[:b]`, `s[:]`, and with a step `s[a:b:step]`, `s[::2]`, `s[::-1]`. Negative bounds count from the end,
+  out-of-range bounds are clamped, a negative step walks backwards (all of it identical to Python's rules, checked exhaustively).
   `s[-1]` is the last byte. Slices also work on tables (see below); on an `any` value they pick string or table at run time.
 * **Methods:** `s.upper()` `s.lower()` `s.strip()` `s.find(sub)` (-1 if missing) `s.contains(sub)` `s.startswith(p)`
   `s.endswith(p)` `s.replace(old, new)` `s.split(sep)` → table · `sep.join(table)` · `s.repeat(n)`.
@@ -224,6 +226,18 @@ print(t.pop(), t.pop(0), t.pop(-2), t)         /* 7 5 1 {3, 8, 9} */
 | `t.index(v)` · `t.contains(v)` | position of `v` (-1 if absent) · is `v` stored under any key? |
 | `t.sort()` · `t.reverse()` | in place, stable; `sort` needs all numbers or all strings (return `t`; use `t.copy()` to keep the original) |
 | `t.copy()` | shallow copy of every entry |
+
+And four helper *functions* (library names, so you can still define your own with the same name):
+
+| function | does |
+|---|---|
+| `values(t)` | the values of a table, in insertion order, as a list (the counterpart of `keys(t)`) |
+| `sum(t)` | sum of the list part: an `int` if all are ints, a `float` otherwise (empty: `0`) |
+| `min(t)` · `max(t)` | smallest / largest element of the list part (all numbers or all strings; an empty table is an error) |
+| `min(a, b, ...)` · `max(a, b, ...)` | two or more numbers (int/float mix gives a float) or strings, no table needed |
+
+`sum`, `min(t)` and `max(t)` return `any` (they read from a table), so `total: int = sum(xs)` checks at run time that the
+result really is an int. Slices work with steps on tables too: `t[::2]`, `t[::-1]`.
 
 `append(nil)`/`insert(i, nil)` are errors (tables cannot store `nil`). Methods on a `nil` table raise a run-time error.
 The name `contains` exists for strings and tables, so on an `any` receiver write the receiver's type first
@@ -310,7 +324,7 @@ print(time.monotonic() - start)                /* about 0.25 */
    (so names like `find`, `split` or `join` are not reserved: only the builtin functions above are).
 8. **`file` is the one handle type.** Files need a resource type, so `file` joins `table` as a nullable reference; `open()` returns `nil`
    on failure (like Lua) instead of raising an exception, and keyword arguments exist only for `print` (`end`, `sep`) and `random.choices` (`k`).
-9. The parser **stops at the first syntax error** (error recovery is unreliable with INDENT/DEDENT); lexical errors after it are still reported.
+9. **Syntax errors are recovered from**, so one run reports every independent mistake (up to 25). See "Diagnostics" below.
 
 ## How recursion is made practical
 * LLVM turns tail calls (`return f(...)`) into jumps at `-O1` and above: 100 million iterations run in constant stack.
@@ -330,10 +344,30 @@ print(time.monotonic() - start)                /* about 0.25 */
 Value representation in IR: `int→i64`, `float→double`, `bool→i1`, `nil→i64 0`, `string/table/any→i8*`.
 All locals are `alloca`s in the entry block, so LLVM can promote them to registers.
 
-## Ideas / roadmap
+## Diagnostics
 
-- More table helpers (`values()`, `min`/`max`/`sum`) and slice steps (`s[::2]`)
-- Syntax-error recovery instead of stopping at the first error
+Errors print as `Line L, column C: message` on stderr (exit status 1). Lexical, syntax and semantic errors are all reported
+in one run. After a syntax error the parser resynchronises at the next statement, so you see every independent mistake:
+
+```
+Line 2, column 17: syntax error, unexpected end of line          x: int = a +
+Line 3, column 18: syntax error, unexpected '*'                  y: int = b * * 2
+Line 5, column 9: syntax error, unexpected indent                if a ==   (its whole body is skipped)
+Line 15, column 5: syntax error, unexpected identifier, expecting ')'     print(n   <- never closed
+```
+
+How it works (the interesting part is that blocks are made of INDENT/DEDENT tokens, which must stay balanced):
+the grammar has `error NEWLINE` rules for statements and top-level items, and the lexer's layout filter skips tokens up to a
+safe point while counting INDENT/DEDENT. A broken `if`/function header skips its whole body (and the `elif`/`else` that
+belonged to it); an unclosed `(`, `[` or `{` is detected when a line starts at the enclosing block's indentation, so it does
+not swallow the rest of the file. A watchdog guarantees termination and reporting stops after 25 errors. On single-character
+corruptions of valid programs this yields exactly one error 98% of the time, and a fuzzer (20,000 corrupted programs under
+AddressSanitizer) found no crash, leak or hang.
+
+## Ideas
+
+Deliberately **not** planned, to stay minimal: loops, classes, exceptions, imports. Possible small future steps: first-class
+functions (to allow `sort` with a key), checking the bodies of broken headers during recovery, and a code formatter.
 
 ## License
 

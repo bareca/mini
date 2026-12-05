@@ -1,0 +1,50 @@
+===== Global Symbol Table =====
+main	()	nil
+
+===== Function main () Symbol Table =====
+return		nil
+s		string
+xs		table
+
+Program
+..FuncDecl(main)
+....Type(nil)
+....Block
+......VarDecl(s)
+........Type(string)
+........StrLit("abcdef") - string
+......Assign
+........Ident(xs) - table
+........Table - table
+..........Entry
+............IntLit(3) - int
+..........Entry
+............IntLit(1) - int
+..........Entry
+............IntLit(2) - int
+......ExprStmt
+........Call(print) - nil
+..........Slice - string
+............Ident(s) - string
+............Omitted
+............Omitted
+............IntLit(2) - int
+..........Slice - string
+............Ident(s) - string
+............IntLit(1) - int
+............IntLit(4) - int
+............Neg - int
+..............IntLit(1) - int
+..........Slice - table
+............Ident(xs) - table
+............Omitted
+............IntLit(2) - int
+..........Call(min) - any
+............Ident(xs) - table
+..........Call(max) - int
+............IntLit(1) - int
+............IntLit(2) - int
+............IntLit(3) - int
+..........Call(sum) - any
+............Call(values) - table
+..............Ident(xs) - table

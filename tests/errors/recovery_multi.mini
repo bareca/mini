@@ -1,0 +1,28 @@
+f(a: int, b: int): int
+    x: int = a +
+    y: int = b * * 2
+    if a ==
+        print("body of a broken if is skipped")
+    else
+        print("else of the broken if too")
+    return x + y
+
+g(n: int): int
+    return n +
+
+h(n: int): int
+    print(n
+    print("after the unclosed paren")
+    return n
+
+k(: int
+    return 1
+
+main(): nil
+    print(f(1, 2))
+    z: int = = 5
+    print("this line is fine")
+    if 1 2
+        print(1)
+    print(g(1)
+    print("still reported")

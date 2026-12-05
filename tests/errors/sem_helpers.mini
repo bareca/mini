@@ -1,0 +1,7 @@
+main(): nil
+    xs = {1, 2}
+    s: string = "abc"
+    a: any = xs
+    print(min(), max(5), sum(5), values(s), min("a", 1), max(a, a), min(1, true))
+    print(s[::"x"], s[1:2:3.5], xs[::{1}], 5[::2])
+    print(sum(xs, 1), values(), min(xs, xs))

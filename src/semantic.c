@@ -56,12 +56,17 @@ static Scope *global_scope;
 static Symbol *g_head, *g_tail; /* every user global, in source order   */
 static Symbol *cur_fn;          /* function being checked, NULL in globals */
 static int cur_item;            /* index of the global being initialised  */
-#define NBUILTINS 12
+#define NBUILTINS 16
 static Symbol builtins[NBUILTINS];
 
+/* Names that user code cannot redefine: the types, constants, modules and the
+ * builtins the language itself relies on (f-strings call string() and format()).
+ * The library helpers keys, values, min, max, sum, ord and chr are deliberately
+ * NOT listed: a program may define its own, and its own wins (lookup() searches
+ * the program's scopes before the builtins). */
 static const char *predeclared[] = {
-    "print", "input", "len", "keys", "int", "float", "string", "type",
-    "format", "ord", "chr", "open", "random", "time",
+    "print", "input", "len", "int", "float", "string", "type",
+    "format", "open", "random", "time",
     "bool", "nil", "table", "any", "file", "true", "false", NULL
 };
 
@@ -136,7 +141,8 @@ static void init_builtins(void)
         {"int", BI_INT, TY_INT},       {"float", BI_FLOAT, TY_FLOAT},
         {"string", BI_STRING, TY_STRING}, {"type", BI_TYPE, TY_STRING},
         {"format", BI_FORMAT, TY_STRING}, {"ord", BI_ORD, TY_INT}, {"chr", BI_CHR, TY_STRING},
-        {"open", BI_OPEN, TY_FILE}
+        {"open", BI_OPEN, TY_FILE}, {"values", BI_VALUES, TY_TABLE},
+        {"min", BI_MIN, TY_ANY}, {"max", BI_MAX, TY_ANY}, {"sum", BI_SUM, TY_ANY}
     };
     for (int i = 0; i < NBUILTINS; i++) {
         memset(&builtins[i], 0, sizeof builtins[i]);
@@ -609,6 +615,53 @@ static Type check_builtin_call(Node *e, Symbol *s, Type *at, int n)
             serr(arg->line, arg->col, "Incompatible type %s in argument 1 of call to 'chr' (expected int)",
                  type_name(at[0]));
         return TY_STRING;
+    case BI_VALUES:
+        check_arg_count(e, n, 1, 1);
+        if (n == 1 && at[0] != TY_TABLE && at[0] != TY_ANY && at[0] != TY_UNDEF)
+            serr(arg->line, arg->col, "Incompatible type %s in argument 1 of call to 'values' (expected table)",
+                 type_name(at[0]));
+        return TY_TABLE;
+    case BI_SUM:
+        check_arg_count(e, n, 1, 1);
+        if (n == 1 && at[0] != TY_TABLE && at[0] != TY_ANY && at[0] != TY_UNDEF)
+            serr(arg->line, arg->col, "Incompatible type %s in argument 1 of call to 'sum' (expected table)",
+                 type_name(at[0]));
+        return TY_ANY;
+    case BI_MIN:
+    case BI_MAX: {
+        if (n == 0) {
+            serr(e->line, e->col, "%s() needs a table, or two or more values", e->text);
+            return TY_UNDEF;
+        }
+        if (n == 1) {                                   /* min(table) / max(table) */
+            if (at[0] != TY_TABLE && at[0] != TY_ANY && at[0] != TY_UNDEF)
+                serr(arg->line, arg->col,
+                     "Incompatible type %s in argument 1 of call to '%s' (give a table, or two or more values)",
+                     type_name(at[0]), e->text);
+            e->optype = TY_ANY;
+            return TY_ANY;
+        }
+        /* min(a, b, ...): all numbers (int/float) or all strings; `any` adopts the others' type */
+        int has_str = 0, has_float = 0, has_int = 0, bad = 0;
+        for (int i = 0; i < n; i++) {
+            if (at[i] == TY_STRING) has_str = 1;
+            else if (at[i] == TY_FLOAT) has_float = 1;
+            else if (at[i] == TY_INT) has_int = 1;
+            else if (at[i] != TY_ANY && at[i] != TY_UNDEF) bad = 1;
+        }
+        for (int i = 0; i < n; i++) if (at[i] == TY_UNDEF) { e->optype = TY_UNDEF; return TY_UNDEF; }
+        if (bad || (has_str && (has_int || has_float))) {
+            serr(e->line, e->col, "%s() needs numbers or strings of one kind (got %s%s%s)", e->text,
+                 type_name(at[0]), n > 1 ? ", " : "", type_name(at[1]));
+            return TY_UNDEF;
+        }
+        if (!has_str && !has_int && !has_float) {
+            serr(e->line, e->col, "%s(): cannot tell the type of these `any` values (cast one, e.g. int(x))", e->text);
+            return TY_UNDEF;
+        }
+        e->optype = has_str ? TY_STRING : has_float ? TY_FLOAT : TY_INT;
+        return e->optype;
+    }
     case BI_OPEN: {
         check_arg_count(e, n, 1, 2);
         Node *a = arg;
@@ -738,6 +791,11 @@ static Type check_expr(Node *e)
             serr(e->b->line, e->b->col, "Incompatible type %s as slice bound (expected int)", type_name(lt));
         if (ht != TY_INT && ht != TY_ANY && ht != TY_UNDEF)
             serr(e->c->line, e->c->col, "Incompatible type %s as slice bound (expected int)", type_name(ht));
+        if (e->list) {
+            Type st = check_expr(e->list);
+            if (st != TY_INT && st != TY_ANY && st != TY_UNDEF)
+                serr(e->list->line, e->list->col, "Incompatible type %s as slice step (expected int)", type_name(st));
+        }
         break;
     }
 

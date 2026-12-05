@@ -388,7 +388,7 @@ static int lex_fstring(void)
  *  - at EOF we emit a final NEWLINE and close every open block.
  * ---------------------------------------------------------------------- */
 
-typedef struct { int tok; YYSTYPE val; int line, col; } QTok;
+typedef struct { int tok; YYSTYPE val; int line, col; int bol, indent; } QTok;   /* bol: first token on its line */
 
 #define QSIZE 1024
 #define MAX_DEPTH 200
@@ -398,6 +398,10 @@ static int qhead = 0, qtail = 0;
 static int indents[MAX_DEPTH + 1];
 static int sp = 0;                  /* indents[0] == 0 is always present */
 static int paren = 0;               /* bracket nesting depth              */
+static int paren_line = 0;          /* line of the outermost open bracket */
+static int last_raw_line = 0;       /* line of the previous token read from the scanner */
+static QTok unread_tok;             /* a token the layout stage must process again (error recovery) */
+static int unread_valid = 0;
 static int at_line_start = 1;       /* next token begins a logical line   */
 static int want_nl = 0;             /* a NEWLINE is owed to the parser    */
 static int seen_on_line = 0;        /* current logical line has a token   */
@@ -411,6 +415,8 @@ static void push(int tok, int line, int col, YYSTYPE v)
     q[qtail % QSIZE].val = v;
     q[qtail % QSIZE].line = line;
     q[qtail % QSIZE].col = col;
+    q[qtail % QSIZE].bol = 0;
+    q[qtail % QSIZE].indent = 0;
     qtail++;
 }
 static void push_plain(int tok, int line, int col)
@@ -419,26 +425,33 @@ static void push_plain(int tok, int line, int col)
     push(tok, line, col, v);
 }
 
-int yylex(void)
+/* The next token of the layout stream, with no error recovery applied. */
+static QTok layout_next(void)
 {
     for (;;) {
         if (qhead != qtail) {
-            QTok *t = &q[qhead % QSIZE];
+            QTok t = q[qhead % QSIZE];
             qhead++;
-            yylval = t->val;
-            yylloc.first_line = yylloc.last_line = t->line;
-            yylloc.first_column = yylloc.last_column = t->col;
-            return t->tok;
+            return t;
         }
         if (hit_eof) {                       /* parser asked again after EOF */
-            yylloc.first_line = yylloc.last_line = cur_line;
-            yylloc.first_column = yylloc.last_column = cur_col;
-            return 0;
+            QTok t; memset(&t, 0, sizeof t);
+            t.tok = 0; t.line = cur_line; t.col = cur_col;
+            return t;
         }
 
         YYSTYPE saved; memset(&yylval, 0, sizeof yylval);
-        int t = raw_lex();
-        saved = yylval;
+        int t;
+        if (unread_valid) {                  /* error recovery: process this token again, as a fresh line start */
+            unread_valid = 0;
+            t = unread_tok.tok; saved = unread_tok.val;
+            tok_line = unread_tok.line; tok_col = unread_tok.col;
+            phys_indent = unread_tok.indent;
+            last_raw_line = 0;
+        } else {
+            t = raw_lex();
+            saved = yylval;
+        }
 
         if (t == 0) {
             hit_eof = 1;
@@ -476,10 +489,160 @@ int yylex(void)
         }
         seen_on_line = 1;
 
-        if (t == LPAR || t == LBRACK || t == LBRACE) paren++;
+        if (t == LPAR || t == LBRACK || t == LBRACE) { if (paren == 0) paren_line = tok_line; paren++; }
         else if ((t == RPAR || t == RBRACK || t == RBRACE) && paren > 0) paren--;
 
         push(t, tok_line, tok_col, saved);
+        q[(qtail - 1) % QSIZE].bol = (tok_line != last_raw_line);
+        q[(qtail - 1) % QSIZE].indent = phys_indent;
+        last_raw_line = tok_line;
+    }
+}
+
+/* ------------------------------------------------------------------------
+ * Syntax-error recovery
+ *
+ * The grammar has `stmt: error NEWLINE` and `top_item: error NEWLINE`.  What
+ * the parser cannot do alone is skip tokens safely, because blocks are made of
+ * INDENT/DEDENT tokens that must stay balanced.  So after an error the parser
+ * calls lex_begin_recovery() and this filter, which sits between the layout
+ * stream and the parser, throws tokens away until a safe point:
+ *
+ *   - a NEWLINE at nesting depth 0 ends a broken simple statement;
+ *   - an INDENT ... DEDENT pair (the body of a broken header) is skipped as a
+ *     whole, together with any elif/else that belonged to it, and then a
+ *     NEWLINE is invented to close the broken statement;
+ *   - a DEDENT at depth 0 closes the enclosing block: NEWLINE first, then DEDENT.
+ *
+ * An unclosed ( [ { is repaired first: the line that follows is treated as a
+ * new statement instead of being swallowed by the open bracket.
+ * ---------------------------------------------------------------------- */
+
+#define MAX_HOLD 4
+static QTok hold[MAX_HOLD];
+static int nhold = 0;
+static int last_tok = 0, last_line = 1, last_col = 1, last_bol = 0, last_indent = 0;
+static char *last_str = NULL;          /* copy of the last token's text, to deliver it a second time */
+static int recovering = 0, rec_depth = 0, rec_after_block = 0;
+static int stopped = 0;
+
+static void push_hold(QTok t) { if (nhold < MAX_HOLD) hold[nhold++] = t; }
+
+static QTok synth(int tok, int line, int col)
+{
+    QTok t; memset(&t, 0, sizeof t);
+    t.tok = tok; t.line = line; t.col = col;
+    return t;
+}
+
+static int deliver(QTok t)
+{
+    yylval = t.val;
+    yylloc.first_line = yylloc.last_line = t.line;
+    yylloc.first_column = yylloc.last_column = t.col;
+    last_tok = t.tok; last_line = t.line; last_col = t.col; last_bol = t.bol; last_indent = t.indent;
+    free(last_str);
+    last_str = t.val.str ? strdup(t.val.str) : NULL;
+    return t.tok;
+}
+
+/* An open bracket that was never closed: forget it and let the layout stage
+ * handle `t` again as the first token of a new statement. */
+static void restart_layout_at(QTok t)
+{
+    paren = 0;
+    unread_tok = t;
+    unread_valid = 1;
+    want_nl = 1; nl_line = last_line; nl_col = last_col;
+    at_line_start = 1;
+    seen_on_line = 0;
+}
+
+static int is_closer(int k) { return k == RPAR || k == RBRACK || k == RBRACE; }
+
+static int recoveries = 0;                           /* watchdog: bounds the work done in recovery */
+static int prev_err_tok = -1, prev_err_line = -1, prev_err_col = -1, same_spot = 0;
+
+void lex_begin_recovery(void)
+{
+    if (stopped) return;
+    int tk = last_tok;
+
+    /* Termination guarantee: the same token failing again and again, or an
+     * absurd number of recoveries, ends the parse instead of looping. */
+    if (tk == prev_err_tok && last_line == prev_err_line && last_col == prev_err_col) same_spot++;
+    else same_spot = 0;
+    prev_err_tok = tk; prev_err_line = last_line; prev_err_col = last_col;
+    if (++recoveries > 1000 || same_spot >= 2) { stopped = 1; return; }
+
+    /* The offending token starts a line at (or left of) the enclosing block's
+     * indentation while a bracket is still open: the bracket was never closed. */
+    if (paren > 0 && last_line > paren_line && same_spot == 0 && last_bol && last_indent <= indents[sp] &&
+        !is_closer(tk) && tk != INDENT && tk != DEDENT && tk != NEWLINE && tk != 0) {
+        QTok again = synth(tk, last_line, last_col);
+        again.val.str = last_str;                    /* give the layout stage a fresh copy of the same token */
+        last_str = NULL;
+        again.bol = 1; again.indent = last_indent;
+        restart_layout_at(again);
+        recovering = 1; rec_depth = 0; rec_after_block = 0;
+        return;
+    }
+    switch (tk) {
+    case NEWLINE: case 0:                            /* already at a safe point (or at the end) */
+        break;
+    case INDENT:                                     /* a header's body (or a stray indent) starts here */
+        recovering = 1; rec_depth = 1; rec_after_block = 0;
+        break;
+    case DEDENT:
+        push_hold(synth(DEDENT, last_line, last_col));
+        push_hold(synth(NEWLINE, last_line, last_col));
+        break;
+    default:
+        recovering = 1; rec_depth = 0; rec_after_block = 0;
+    }
+}
+
+void lex_stop(void) { stopped = 1; }                 /* too many errors: pretend the input ended */
+
+int yylex(void)
+{
+    for (;;) {
+        QTok t;
+        if (stopped) return deliver(synth(0, cur_line, cur_col));
+        if (nhold) return deliver(hold[--nhold]);
+
+        t = layout_next();
+        if (!recovering) return deliver(t);
+
+        int k = t.tok;
+        if (paren > 0 && t.line > paren_line && rec_depth == 0 && t.bol && t.indent <= indents[sp] && !is_closer(k) &&
+            k != INDENT && k != DEDENT && k != NEWLINE && k != 0) {
+            restart_layout_at(t);                    /* unclosed bracket: this token starts a new statement */
+            continue;
+        }
+        if (k == INDENT) { rec_depth++; continue; }
+        if (k == DEDENT) {
+            if (rec_depth > 0) { if (--rec_depth == 0) rec_after_block = 1; continue; }
+            recovering = 0;                          /* this DEDENT closes the block that holds the broken statement */
+            push_hold(t);
+            return deliver(synth(NEWLINE, t.line, t.col));
+        }
+        if (rec_after_block) {
+            if (k == ELIF || k == ELSE) { rec_after_block = 0; continue; }   /* part of the broken if-chain */
+            recovering = 0; rec_after_block = 0;
+            push_hold(t);
+            return deliver(synth(NEWLINE, t.line, t.col));
+        }
+        if (k == NEWLINE) {
+            if (rec_depth == 0) { recovering = 0; return deliver(t); }
+            continue;                                /* end of a statement inside the skipped block */
+        }
+        if (k == 0) {
+            recovering = 0;
+            push_hold(t);
+            return deliver(synth(NEWLINE, t.line, t.col));
+        }
+        free(t.val.str);                             /* an ordinary token of the broken statement */
     }
 }
 

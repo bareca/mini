@@ -1,0 +1,4 @@
+main(): nil
+    s: string = "abcdef"
+    xs = {3, 1, 2}
+    print(s[::2], s[1:4:-1], xs[:2:], min(xs), max(1, 2, 3), sum(values(xs)))

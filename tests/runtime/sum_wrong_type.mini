@@ -1,0 +1,3 @@
+main(): nil
+    total: int = sum({1.5, 2})
+    print(total)

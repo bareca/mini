@@ -125,6 +125,7 @@ static void print_node(const Node *n, int depth, int annotated, FILE *out)
             for (int d = 0; d < depth + 1; d++) fputs("..", out);
             fputs("Omitted\n", out);
         }
+        if (n->list) print_node(n->list, depth + 1, annotated, out);      /* the step, if any */
         return;
     }
     if (n->a) print_node(n->a, depth + 1, annotated, out);

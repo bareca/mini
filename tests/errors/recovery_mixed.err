@@ -1,0 +1,8 @@
+Line 2, column 16: illegal character (@)
+Line 5, column 5: syntax error, unexpected identifier
+Line 5, column 17: unterminated string literal
+Line 6, column 16: syntax error, unexpected integer literal, expecting end of line
+Line 8, column 5: syntax error, unexpected identifier, expecting ',' or '}'
+Line 10, column 9: syntax error, unexpected indent
+Line 11, column 11: malformed f-string (unterminated, unmatched or empty braces, or a bad {expression})
+Line 13, column 15: syntax error, unexpected end of line

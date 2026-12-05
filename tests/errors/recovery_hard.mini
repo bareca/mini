@@ -1,0 +1,39 @@
+a: int = 
+b: int = 5
+
+c(x: int y: int): int
+    return x
+
+d(x: int): in t
+    return x
+
+e(): nil
+    if true
+        x: int = 1 +
+        if false
+            y: int = * 2
+        z: int = 3
+    elif 1 +
+        print("skipped")
+    else =
+        print("skipped too")
+    print("after the chain")
+        print("stray indent")
+    w: int = 4
+
+f(): nil
+    t = {1, 2,
+         3 4,
+         5}
+    u = {a = 1,
+    print("brace never closed")
+    v: int = 6
+
+g(): nil
+    return (1 +
+print("top-level statement")
+
+h(): nil
+    x: int = 1
+    y: int = (2 + 3
+    z: int = 4

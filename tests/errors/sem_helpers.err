@@ -1,0 +1,14 @@
+Line 5, column 11: min() needs a table, or two or more values
+Line 5, column 22: Incompatible type int in argument 1 of call to 'max' (give a table, or two or more values)
+Line 5, column 30: Incompatible type int in argument 1 of call to 'sum' (expected table)
+Line 5, column 41: Incompatible type string in argument 1 of call to 'values' (expected table)
+Line 5, column 45: min() needs numbers or strings of one kind (got string, int)
+Line 5, column 58: max(): cannot tell the type of these `any` values (cast one, e.g. int(x))
+Line 5, column 69: min() needs numbers or strings of one kind (got int, bool)
+Line 6, column 15: Incompatible type string as slice step (expected int)
+Line 6, column 27: Incompatible type float as slice step (expected int)
+Line 6, column 38: Incompatible type table as slice step (expected int)
+Line 6, column 45: Operator '[:]' cannot be applied to type int
+Line 7, column 11: Function 'sum' expects 1 argument, got 2
+Line 7, column 23: Function 'values' expects 1 argument, got 0
+Line 7, column 33: min() needs numbers or strings of one kind (got table, table)

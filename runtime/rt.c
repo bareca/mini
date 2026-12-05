@@ -1440,3 +1440,114 @@ char *rt_time_strftime(char *fmt, double ts, int32_t line)
         size *= 4;
     }
 }
+
+
+/* =================================================== slice steps, values, min/max/sum */
+
+/* Python's slice.indices(): first index and element count of s[lo:hi:step].
+ * flags bit 0: lo was given, bit 1: hi was given (defaults depend on the sign of step). */
+static void slice_range(int64_t n, int64_t lo, int64_t hi, int64_t step, int flags, int32_t line,
+                        int64_t *start, int64_t *count)
+{
+    if (step == 0) panic(line, "slice step cannot be zero");
+    int64_t lower = step > 0 ? 0 : -1;
+    int64_t upper = step > 0 ? n : n - 1;
+    int64_t s, e;
+    if (!(flags & 1)) s = step < 0 ? upper : lower;
+    else { s = lo; if (s < 0) { s += n; if (s < lower) s = lower; } else if (s > upper) s = upper; }
+    if (!(flags & 2)) e = step < 0 ? lower : upper;
+    else { e = hi; if (e < 0) { e += n; if (e < lower) e = lower; } else if (e > upper) e = upper; }
+    uint64_t ustep = step < 0 ? (uint64_t)0 - (uint64_t)step : (uint64_t)step;
+    int64_t cnt = 0;
+    if (step < 0) { if (e < s) cnt = (int64_t)((uint64_t)(s - e - 1) / ustep) + 1; }
+    else          { if (s < e) cnt = (int64_t)((uint64_t)(e - s - 1) / ustep) + 1; }
+    *start = s;
+    *count = cnt;
+}
+
+char *rt_str_slice_step(char *str, int64_t lo, int64_t hi, int64_t step, int32_t flags, int32_t line)
+{
+    int64_t n = (int64_t)strlen(str), start, count;
+    slice_range(n, lo, hi, step, flags, line, &start, &count);
+    char *r = new_string((size_t)count);
+    for (int64_t i = 0; i < count; i++) r[i] = str[start + i * step];
+    return r;
+}
+
+void *rt_tbl_slice_step(void *tp, int64_t lo, int64_t hi, int64_t step, int32_t flags, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t), start, count;
+    slice_range(n, lo, hi, step, flags, line, &start, &count);
+    Table *r = rt_table_new();
+    for (int64_t i = 0; i < count; i++) list_put(r, i, list_at(t, start + i * step));
+    return r;
+}
+
+void *rt_any_slice_step(void *p, int64_t lo, int64_t hi, int64_t step, int32_t flags, int32_t line)
+{
+    Box *b = p;
+    if (b->tag == TAG_STR)   return rt_box_str(rt_str_slice_step(b->u.p, lo, hi, step, flags, line));
+    if (b->tag == TAG_TABLE) return rt_box_table(rt_tbl_slice_step(b->u.p, lo, hi, step, flags, line));
+    panic(line, "cannot slice %s (only strings and tables)", tag_name(b->tag));
+    return NULL;
+}
+
+/* the values of a table, in insertion order, as a new list */
+void *rt_tbl_values(void *tp, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    Table *r = rt_table_new();
+    int64_t k = 0;
+    for (int64_t i = 0; i < t->used; i++)
+        if (t->e[i].key) list_put(r, k++, t->e[i].val);
+    return r;
+}
+
+/* sum of the list part: ints give an int, any float makes it a float */
+void *rt_tbl_sum(void *tp, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t);
+    int64_t isum = 0;
+    double fsum = 0.0;
+    int any_float = 0;
+    for (int64_t i = 0; i < n; i++) {
+        Box *b = list_at(t, i);
+        if (b->tag == TAG_INT)        { isum = (int64_t)((uint64_t)isum + (uint64_t)b->u.i); fsum += (double)b->u.i; }
+        else if (b->tag == TAG_FLOAT) { any_float = 1; fsum += b->u.f; }
+        else panic(line, "sum() needs numbers, got %s", tag_name(b->tag));
+    }
+    return any_float ? rt_box_float(fsum) : rt_box_int(isum);
+}
+
+/* min / max of the list part (all numbers or all strings); the first of equal elements wins */
+static void *tbl_extreme(void *tp, int want_max, int32_t line)
+{
+    Table *t = need_table(tp, line);
+    int64_t n = list_len(t);
+    const char *name = want_max ? "max()" : "min()";
+    if (n == 0) panic(line, "%s of an empty table", name);
+    Box *best = NULL;
+    int kind = 0;
+    for (int64_t i = 0; i < n; i++) {
+        Box *b = list_at(t, i);
+        int k = (b->tag == TAG_INT || b->tag == TAG_FLOAT) ? 1 : b->tag == TAG_STR ? 2 : 0;
+        if (!k) panic(line, "%s cannot compare %s values", name, tag_name(b->tag));
+        if (kind && kind != k) panic(line, "%s cannot compare numbers with strings", name);
+        kind = k;
+        if (!best) { best = b; continue; }
+        int better;
+        if (k == 2) { int c = strcmp(b->u.p, best->u.p); better = want_max ? c > 0 : c < 0; }
+        else if (b->tag == TAG_INT && best->tag == TAG_INT) better = want_max ? b->u.i > best->u.i : b->u.i < best->u.i;
+        else {
+            double x = b->tag == TAG_INT ? (double)b->u.i : b->u.f;
+            double y = best->tag == TAG_INT ? (double)best->u.i : best->u.f;
+            better = want_max ? x > y : x < y;
+        }
+        if (better) best = b;
+    }
+    return best;
+}
+void *rt_tbl_min(void *tp, int32_t line) { return tbl_extreme(tp, 0, line); }
+void *rt_tbl_max(void *tp, int32_t line) { return tbl_extreme(tp, 1, line); }
