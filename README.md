@@ -311,7 +311,7 @@ print(time.monotonic() - start)                /* about 0.25 */
 `int → float` happens implicitly; everything else needs `int()`, `float()` or `string()`.
 `/` on two ints is integer division (truncates toward zero); `%` follows C.
 
-## Design decisions to review (your spec left these open)
+## Design decisions to review
 
 1. **Predeclared identifiers instead of keywords** — keeps the keyword count at exactly 7.
 2. **No annotation ⇒ `table`** (variables, parameters, return types). So a procedure must say `: nil`.
